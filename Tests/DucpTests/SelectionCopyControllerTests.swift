@@ -146,7 +146,7 @@ final class SelectionCopyControllerTests: XCTestCase {
         // 生产发送边界包含协调器控制的运行时许可：许可关闭（未监听 / 已停止）时
         // 即使权限与安全状态都满足，控制器也不得发出 Cmd+C。
         let permit = RuntimeActionPermit()
-        permit.setActive(false)
+        permit.close()
         let eligibility = ActionEligibilityChecker(
             permissions: FakePermissions(accessibility: true, inputMonitoring: true),
             secureInput: FakeSecureInput(active: false),
@@ -185,5 +185,53 @@ final class SelectionCopyControllerTests: XCTestCase {
 
         XCTAssertEqual(result, .unavailable)
         XCTAssertEqual(poster.copyCount, 0)
+    }
+
+    func testGenerationBoundCopyRejectsOldGenerationWithoutPosting() async {
+        let permit = RuntimeActionPermit()
+        permit.open(for: 1)
+        let eligibility = ActionEligibilityChecker(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            permit: permit
+        )
+        let poster = FakeKeyboardPoster()
+        let controller = SelectionCopyController(
+            clipboard: FakeClipboard(changeCount: 1, payloadKind: .empty, text: nil),
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+
+        permit.open(for: 2)
+        let result = await controller.copySelection(strategy: .keyContent, expectedGeneration: 1)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.copyCount, 0)
+    }
+
+    func testGenerationBoundCopyPostsForCurrentGeneration() async {
+        let permit = RuntimeActionPermit()
+        permit.open(for: 7)
+        let eligibility = ActionEligibilityChecker(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            permit: permit
+        )
+        let clipboard = FakeClipboard(changeCount: 1, payloadKind: .empty, text: nil)
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
+        let controller = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent, expectedGeneration: 7)
+
+        XCTAssertEqual(result, .copied)
+        XCTAssertEqual(poster.copyCount, 1)
     }
 }

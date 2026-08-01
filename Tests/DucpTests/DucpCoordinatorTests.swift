@@ -546,13 +546,35 @@ final class DucpCoordinatorTests: XCTestCase {
             platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
             permit: permit
         )
-        XCTAssertFalse(permit.isActive)  // 初始 fail-closed：未启动监听
+        XCTAssertFalse(permit.isOpen(for: 1))  // 初始 fail-closed：未启动监听
 
         try coordinator.setEnabled(true)
-        XCTAssertTrue(permit.isActive)  // 仅在监听启动成功后打开
+        XCTAssertTrue(permit.isOpen(for: 1))  // 仅在监听启动成功后打开
 
         try coordinator.setEnabled(false)
-        XCTAssertFalse(permit.isActive)  // 停止前先关闭
+        XCTAssertFalse(permit.isOpen(for: 1))  // 停止前先关闭
+    }
+
+    func testCoordinatorUsesGenerationBoundCopyOperationForCurrentGeneration() async throws {
+        let copy = GenerationAwareFakeCopyController()
+        let monitor = FakeInputMonitor()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5)
+        )
+        try coordinator.setEnabled(true)
+
+        _ = dispatchDragEnd(on: monitor)
+        await waitUntil { copy.expectedGenerations.count == 1 }
+
+        XCTAssertEqual(copy.expectedGenerations, [1])
+        XCTAssertEqual(copy.legacyCallCount, 0)
+        XCTAssertEqual(coordinator.status, .enabled)
     }
 
     func testStaleQueuedCopyDoesNotDispatchAfterDisableReenable() async throws {

@@ -36,6 +36,7 @@ final class DucpCoordinator: ObservableObject {
     private let permissions: PermissionClient
     private let monitor: GlobalInputMonitoring
     private let copyController: SendableCopyController
+    private let generationCopyController: SendableGenerationCopyController?
     private let pasteController: Pasting
     private let settingsStore: SettingsStore
     private let secureInput: SecureInputClient
@@ -71,6 +72,8 @@ final class DucpCoordinator: ObservableObject {
         self.permissions = permissions
         self.monitor = monitor
         self.copyController = SendableCopyController(controller: copyController)
+        self.generationCopyController = (copyController as? GenerationBoundSelectionCopying)
+            .map(SendableGenerationCopyController.init(controller:))
         self.pasteController = pasteController
         self.settingsStore = settingsStore
         self.secureInput = secureInput
@@ -141,7 +144,7 @@ final class DucpCoordinator: ObservableObject {
             throw error
         }
         monitorGeneration += 1
-        permit.setActive(true)  // 仅在监听启动成功后打开运行时许可
+        permit.open(for: monitorGeneration)  // 仅在监听启动成功后打开当前世代许可
         status = .enabled
         settingsStore.settings.isEnabled = true
     }
@@ -151,7 +154,7 @@ final class DucpCoordinator: ObservableObject {
     /// 世代递增使任何排队中的旧 tap 禁用回调失效；运行时许可先关闭，杜绝在途
     /// 复制/粘贴操作继续生成键盘事件。
     private func stopMonitor() {
-        permit.setActive(false)  // 停止/复位前先关闭运行时许可
+        permit.close()  // 停止/复位前先关闭运行时许可
         monitor.stop()
         classifier = nil
         interactionState = .idle
@@ -266,16 +269,24 @@ final class DucpCoordinator: ObservableObject {
         case .copyCandidate:
             // 边界复核：资格不成立（权限撤销、安全输入、锁屏、监听未活动）则不交给
             // 复制控制器；控制器发送 Cmd+C 前还会再做一次最终复核。
-            guard eligibility.isEligible else { return }
-            let strategy = settingsStore.settings.textStrategy
             let generation = monitorGeneration
+            guard eligibility.isEligible(for: generation) else { return }
+            let strategy = settingsStore.settings.textStrategy
             Task { [weak self] in
                 guard let self else { return }
                 // 排队中的陈旧复制任务（世代已变，stop/重新启用后）不再交给复制
                 // 控制器：即使新监听的运行时许可已重新打开，旧世代任务也不得发出
                 // Cmd+C。任务继承主执行器隔离，与世代写同一串行域。
                 guard generation == self.monitorGeneration else { return }
-                let result = await self.copyController.copySelection(strategy: strategy)
+                let result: CopyResult
+                if let generationCopyController = self.generationCopyController {
+                    result = await generationCopyController.copySelection(
+                        strategy: strategy,
+                        expectedGeneration: generation
+                    )
+                } else {
+                    result = await self.copyController.copySelection(strategy: strategy)
+                }
                 // 结果返回时世代已变：忽略结果，不改动新监听/状态。
                 guard generation == self.monitorGeneration else { return }
                 switch result {
@@ -320,5 +331,15 @@ private struct SendableCopyController: @unchecked Sendable {
 
     nonisolated func copySelection(strategy: TextStrategy) async -> CopyResult {
         await controller.copySelection(strategy: strategy)
+    }
+}
+
+/// `GenerationBoundSelectionCopying` 的跨隔离包装。生产控制器通过该边界接收协调器
+/// 捕获的监听世代；旧 `SelectionCopying` 替身仍走上面的兼容包装。
+private struct SendableGenerationCopyController: @unchecked Sendable {
+    let controller: GenerationBoundSelectionCopying
+
+    nonisolated func copySelection(strategy: TextStrategy, expectedGeneration: Int) async -> CopyResult {
+        await controller.copySelection(strategy: strategy, expectedGeneration: expectedGeneration)
     }
 }

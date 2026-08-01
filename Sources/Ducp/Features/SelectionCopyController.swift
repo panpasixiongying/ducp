@@ -19,6 +19,12 @@ protocol SelectionCopying {
     func copySelection(strategy: TextStrategy) async -> CopyResult
 }
 
+/// 可由协调器按监听世代调用的复制边界。旧 `SelectionCopying` API 保留给既有替身与
+/// 普通调用；生产控制器额外实现此协议，在发送 Cmd+C 前验证指定世代。
+protocol GenerationBoundSelectionCopying: SelectionCopying {
+    func copySelection(strategy: TextStrategy, expectedGeneration: Int) async -> CopyResult
+}
+
 /// 粘贴控制器的协议边界。协调器只通过该协议请求立即或确认粘贴。
 protocol Pasting {
     func requestPaste(action: PasteAction) throws -> PasteResult
@@ -28,7 +34,7 @@ protocol Pasting {
 
 /// 对完成选区的自动复制：发送带标记 `Cmd+C`，仅当 `changeCount` 推进时才记录复制成功，
 /// 然后对文字剪贴板表示应用当前文本策略。
-final class SelectionCopyController: SelectionCopying {
+final class SelectionCopyController: GenerationBoundSelectionCopying {
     private let clipboard: ClipboardClient
     private let poster: KeyboardEventPosting
     private let extractor: KeyContentExtractor
@@ -47,12 +53,21 @@ final class SelectionCopyController: SelectionCopying {
     }
 
     func copySelection(strategy: TextStrategy) async -> CopyResult {
-        // 最终资格复核：在发送合成 Cmd+C 的前一刻再次确认权限与安全状态。若协调器
-        // 判定后权限被撤销、进入安全输入或锁屏，则不再生成事件（fail-closed）。
-        guard eligibility.isEligible else { return .unavailable }
+        await copySelection(strategy: strategy, expectedGeneration: nil)
+    }
+
+    func copySelection(strategy: TextStrategy, expectedGeneration: Int) async -> CopyResult {
+        await copySelection(strategy: strategy, expectedGeneration: Optional(expectedGeneration))
+    }
+
+    private func copySelection(strategy: TextStrategy, expectedGeneration: Int?) async -> CopyResult {
 
         // 发送复制前记录 changeCount：只有其推进才说明目标应用真的把选区写入了剪贴板。
         let snapshotChangeCount = clipboard.changeCount
+
+        // 最终资格复核：紧邻合成 Cmd+C 发送，且生产世代路径必须仍属于触发候选的
+        // 监听世代。若协调器已停止并重新启用，旧世代许可即使新世代已打开也会失败。
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
 
         do {
             try poster.postCopy()

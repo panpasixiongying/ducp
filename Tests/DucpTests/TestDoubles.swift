@@ -89,6 +89,24 @@ final class FakeCopyController: SelectionCopying {
     }
 }
 
+/// Task 7 fix round 4 测试替身：同时实现旧复制协议与世代感知协议，用于验证协调器
+/// 对支持该边界的生产控制器调用带世代的复制操作，而不会退回旧路径。
+final class GenerationAwareFakeCopyController: SelectionCopying, GenerationBoundSelectionCopying {
+    private(set) var legacyCallCount = 0
+    private(set) var expectedGenerations: [Int] = []
+    var result: CopyResult = .copied
+
+    func copySelection(strategy: TextStrategy) async -> CopyResult {
+        legacyCallCount += 1
+        return result
+    }
+
+    func copySelection(strategy: TextStrategy, expectedGeneration: Int) async -> CopyResult {
+        expectedGenerations.append(expectedGeneration)
+        return result
+    }
+}
+
 /// Task 7 测试替身：可编程的粘贴控制器。确认模式不立即发送，只在
 /// `confirmPaste()` 时发送一次。
 final class FakePasteController: Pasting {
@@ -172,11 +190,15 @@ final class ThrowingInputMonitor: GlobalInputMonitoring {
 final class FakeCoordinatorPlatform: CoordinatorPlatform {
     var doubleClickInterval: TimeInterval
     var isMainThread: Bool
-    var foregroundBundleIdentifier: String?
-    init(doubleClickInterval: TimeInterval = 0.5, isMainThread: Bool = true, foregroundBundleIdentifier: String? = nil) {
+    var foregroundApplicationState: ForegroundApplicationState
+    init(
+        doubleClickInterval: TimeInterval = 0.5,
+        isMainThread: Bool = true,
+        foregroundApplicationState: ForegroundApplicationState = .unavailable
+    ) {
         self.doubleClickInterval = doubleClickInterval
         self.isMainThread = isMainThread
-        self.foregroundBundleIdentifier = foregroundBundleIdentifier
+        self.foregroundApplicationState = foregroundApplicationState
     }
 }
 

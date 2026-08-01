@@ -8,6 +8,15 @@ import Foundation
 protocol ActionEligibilityChecking {
     /// 当前是否允许生成复制/粘贴键盘事件。
     var isEligible: Bool { get }
+    /// 当前是否允许生成复制/粘贴键盘事件；传入世代时还必须匹配当前运行时许可。
+    func isEligible(for expectedGeneration: Int?) -> Bool
+}
+
+extension ActionEligibilityChecking {
+    /// 旧的测试替身与非世代调用保持既有行为；生产检查器覆盖该方法以验证世代。
+    func isEligible(for expectedGeneration: Int?) -> Bool {
+        isEligible
+    }
 }
 
 /// 运行时动作许可：协调器控制的“监听活动”状态。
@@ -18,20 +27,28 @@ protocol ActionEligibilityChecking {
 /// 后台线程读取，因此读写都用锁保护（跨线程安全）。
 final class RuntimeActionPermit: @unchecked Sendable {
     private let lock = NSLock()
-    private var _isActive = false
+    private var activeGeneration: Int?
 
-    /// 监听当前是否活动。
-    var isActive: Bool {
+    /// 仅为指定监听世代打开许可。
+    func open(for generation: Int) {
         lock.lock()
         defer { lock.unlock() }
-        return _isActive
+        activeGeneration = generation
     }
 
-    /// 打开 / 关闭许可。
-    func setActive(_ active: Bool) {
+    /// 关闭许可。停止/复位前调用，令旧世代与任何活动世代都失效。
+    func close() {
         lock.lock()
         defer { lock.unlock() }
-        _isActive = active
+        activeGeneration = nil
+    }
+
+    /// 在同一把锁下验证许可是否活动且（如提供）属于期望世代。
+    func isOpen(for expectedGeneration: Int?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let activeGeneration else { return false }
+        return expectedGeneration.map { $0 == activeGeneration } ?? true
     }
 }
 
@@ -56,7 +73,11 @@ final class ActionEligibilityChecker: ActionEligibilityChecking {
     }
 
     var isEligible: Bool {
-        permit.isActive
+        isEligible(for: nil)
+    }
+
+    func isEligible(for expectedGeneration: Int?) -> Bool {
+        return permit.isOpen(for: expectedGeneration)
             && permissions.accessibilityGranted
             && permissions.inputMonitoringGranted
             && !secureInput.isSecureInputActive

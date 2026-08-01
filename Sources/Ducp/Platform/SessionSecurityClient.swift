@@ -15,9 +15,8 @@ protocol SessionSecurityClient: AnyObject {
 /// （fail-closed）。
 ///
 /// `CGSSessionScreenIsLocked` 是私有会话字典细节，公开的会话字典不承诺该键，因此
-/// 该键缺失时**锁状态未知**，不能仅凭字典判为未锁定：必须存在非空且非
-/// `com.apple.loginwindow` 的前台应用（`NSWorkspace.shared.frontmostApplication`，
-/// 经注入的 `CoordinatorPlatform` 提供）佐证屏幕处于可用的已登录会话，才视为安全。
+/// 该键缺失时**锁状态未知**，不能仅凭字典判为未锁定：必须由平台验证出真实用户应用
+/// 处于前台才视为安全。原始 bundle identifier 不进入纯分类器。
 /// 键存在时必须为布尔，为真即锁定，非布尔（未知取值）判为不安全；键显式为 false
 /// 时系统已明确“未锁定”，不依赖前台应用。`kCGSessionLoginDoneKey` 为公开键，登录
 /// 未完成（登录窗口）时不为真，此时一律判为不安全。所有系统 API 访问都收在平台
@@ -32,15 +31,15 @@ final class MacSessionSecurityClient: SessionSecurityClient {
     var isUnsafeSession: Bool {
         Self.isUnsafeSession(
             CGSessionCopyCurrentDictionary() as? [String: Any],
-            foregroundBundleIdentifier: platform.foregroundBundleIdentifier
+            foregroundApplicationState: platform.foregroundApplicationState
         )
     }
 
-    /// 纯分类：给定会话字典与前台应用 bundle identifier 判定是否安全。
+    /// 纯分类：给定会话字典与平台验证的前台应用状态判定是否安全。
     /// 供测试直接喂入合成值验证 fail-closed。
     static func isUnsafeSession(
         _ dict: [String: Any]?,
-        foregroundBundleIdentifier: String?
+        foregroundApplicationState: ForegroundApplicationState
     ) -> Bool {
         guard let dict else {
             // 无会话字典（登录窗口 / 无 GUI 会话）→ 不安全。
@@ -62,11 +61,6 @@ final class MacSessionSecurityClient: SessionSecurityClient {
         }
         // 锁屏键缺失：锁状态未知。公开字典不承诺该键，纯字典逻辑在这里是 false-safe，
         // 必须有非空且非登录窗口的前台应用佐证才视为安全。
-        guard let foreground = foregroundBundleIdentifier,
-              !foreground.isEmpty,
-              foreground != "com.apple.loginwindow" else {
-            return true
-        }
-        return false
+        return foregroundApplicationState != .verifiedUserApplication
     }
 }
