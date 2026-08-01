@@ -428,6 +428,21 @@ final class FakeKeyboardPoster: KeyboardEventPosting {
 
 预期：通过；任何包含非文本表示的测试替身均不会被允许写回文字。
 
+### Task 4 报告（P2 补充：RTFD 回归覆盖）
+
+- [x] **P2 测试-only 修复**：在 `PlatformAdapterTests` 新增一个真实运行时 XCTest
+  `testSystemPasteboardClientNoOpOnRTFDPayload`，不修改任何生产代码。
+- **场景**：用私有 `NSPasteboard`（`com.ducp.test.*`）写入真实 RTFD 载荷——由带
+  `NSTextAttachment` 附件的富文本通过 `NSAttributedString.rtfd(from:)` 序列化而来，
+  并以实际 UTI `com.apple.flat-rtfd` 写入类型表；随后调用
+  `SystemPasteboardClient.replaceTextRepresentations(with:)`。
+- **断言**：载荷分类为 `.containsNonText`；返回 `false`；RTFD 数据逐字节不变；类型表
+  完全不变。
+- **严格 TDD 结果**：单独运行该测试即立即通过（GREEN）——既有生产实现已正确将
+  `com.apple.flat-rtfd`（非文本表示）挡在改写白名单之外并原样保留剪贴板，故记录为
+  **回归覆盖测试**，未改动生产逻辑。
+- **全量回归**：`swift test` 全部 76 个测试通过（含新测试，此前 75 个）。
+
 ## Task 5: 实现复制与粘贴控制器
 
 **文件：**

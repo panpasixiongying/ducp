@@ -58,6 +58,36 @@ final class PlatformAdapterTests: XCTestCase {
         XCTAssertEqual((pb.types ?? []).map(\.rawValue).sorted(), beforeTypes)
     }
 
+    func testSystemPasteboardClientNoOpOnRTFDPayload() throws {
+        // 真实 RTFD：带附件的富文本。复制这类内容时 NSPasteboard 暴露实际 UTI
+        // "com.apple.flat-rtfd"（flat RTFD），它不是文本表示，绝不允许改写。
+        let pb = makePrivatePasteboard()
+        let attachment = NSTextAttachment(data: Data("attachment".utf8), ofType: "public.data")
+        let attributed = NSAttributedString(string: "original", attributes: [.attachment: attachment])
+        let rtfdData = try XCTUnwrap(
+            attributed.rtfd(
+                from: NSRange(location: 0, length: attributed.length),
+                documentAttributes: [:]
+            )
+        )
+        let rtfdType = NSPasteboard.PasteboardType("com.apple.flat-rtfd")
+        pb.clearContents()
+        pb.setData(rtfdData, forType: rtfdType)
+
+        let beforeTypes = (pb.types ?? []).map(\.rawValue).sorted()
+        let beforeRTFDData = pb.data(forType: rtfdType)
+
+        let client = SystemPasteboardClient(pasteboard: pb)
+        XCTAssertEqual(client.payloadKind, .containsNonText)
+
+        let replaced = client.replaceTextRepresentations(with: "ducp")
+
+        // RTFD 载荷绝不改写：返回 false，RTFD 数据与类型表逐字节保持不变。
+        XCTAssertFalse(replaced)
+        XCTAssertEqual(pb.data(forType: rtfdType), beforeRTFDData)
+        XCTAssertEqual((pb.types ?? []).map(\.rawValue).sorted(), beforeTypes)
+    }
+
     func testSystemPasteboardClientPreservesLegacyOnlyRTF() {
         // 只含旧式 NeXT RTF 类型的载荷：改写后 RTF 不得退化为纯文本。
         let pb = makePrivatePasteboard()
