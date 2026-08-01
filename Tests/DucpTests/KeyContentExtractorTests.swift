@@ -243,6 +243,26 @@ final class KeyContentExtractorTests: XCTestCase {
         )
     }
 
+    func testTableWithBlankHeaderCellIsExtracted() {
+        // 空表头单元格是合法结构列：列数按结构计数（含空单元格），表头不应被拒绝，
+        // 也不应因此截断数据行；提取输出只保留非空单元格值。
+        let text = longText(appending: "| A |  | C |\n| - | - | - |\n| 1 | 2 | 3 |")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "A\nC\n1\n2\n3"
+        )
+    }
+
+    func testTableWithBlankDataCellIsExtracted() {
+        // 空数据单元格同属合法结构列：数据行列数仍与分隔行一致，不应被截断；空值
+        // 不进入输出。
+        let text = longText(appending: "| A | B | C |\n| - | - | - |\n| 1 |  | 3 |")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "A\nB\nC\n1\n3"
+        )
+    }
+
     func testTableDataRowsWithMismatchedColumnCountAreExcluded() {
         // 数据行列数与分隔行不一致时不属于该表格，不产出单元格，并中断数据行。
         let text = longText(appending: "字段 | 值\n--- | ---\ntoken | abc-123\na | b | c")

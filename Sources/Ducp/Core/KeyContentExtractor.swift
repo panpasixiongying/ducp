@@ -128,13 +128,15 @@ struct KeyContentExtractor {
         return cellCount(in: rowText) == columnCount
     }
 
-    /// 该行按表格单元格模式可切出的非空单元格数。
+    /// 该行按结构可计数的单元格数（含空单元格）。去掉行首/行尾的外框管道后按
+    /// `|` 切分计数，因此空表头/数据单元格也计入结构列，与“无外边框管道”和
+    /// “缺少尾部管道”的写法都兼容。提取单元格值时仍只取非空单元格
+    /// （见 `tableCellPattern`）。
     private static func cellCount(in rowText: String) -> Int {
-        let rowNS = rowText as NSString
-        let rowLength = NSRange(location: 0, length: rowNS.length)
-        return tableCellPattern.matches(in: rowText, range: rowLength)
-            .filter { $0.range(at: 1).location != NSNotFound }
-            .count
+        var trimmed = rowText.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") { trimmed.removeLast() }
+        return trimmed.split(separator: "|", omittingEmptySubsequences: false).count
     }
 
     /// 把一行的非空单元格追加到结果，偏移换算为整段文本中的绝对位置。
