@@ -8,14 +8,18 @@ import Foundation
 /// 不改变剪贴板。
 final class PasteController: Pasting {
     private let poster: KeyboardEventPosting
+    private let eligibility: ActionEligibilityChecking
 
-    init(poster: KeyboardEventPosting) {
+    init(poster: KeyboardEventPosting, eligibility: ActionEligibilityChecking) {
         self.poster = poster
+        self.eligibility = eligibility
     }
 
     func requestPaste(action: PasteAction) throws -> PasteResult {
         switch action {
         case .immediate:
+            // 最终资格复核：发送合成 Cmd+V 前一刻再次确认权限与安全状态。
+            guard eligibility.isEligible else { return .unavailable }
             try poster.postPaste()
             return .posted
         case .confirm:
@@ -24,6 +28,8 @@ final class PasteController: Pasting {
     }
 
     func confirmPaste() throws -> PasteResult {
+        // 最终资格复核：确认等待期间状态变化时不再发送合成 Cmd+V。
+        guard eligibility.isEligible else { return .unavailable }
         try poster.postPaste()
         return .posted
     }

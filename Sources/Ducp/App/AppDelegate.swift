@@ -14,16 +14,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         let store = SettingsStore()
         settingsStore = store
+        // 生产装配复用同一组权限 / 安全输入 / 会话安全客户端：协调器与复制/粘贴
+        // 控制器共享同一个资格检查器，确保判定与执行边界上的状态完全一致。
+        let permissions = MacPermissionClient()
+        let secureInput = MacSecureInputClient()
+        let sessionSecurity = MacSessionSecurityClient()
+        let eligibility = ActionEligibilityChecker(
+            permissions: permissions,
+            secureInput: secureInput,
+            sessionSecurity: sessionSecurity
+        )
         coordinator = DucpCoordinator(
-            permissions: MacPermissionClient(),
-            monitor: CGEventTapInputMonitor(secureInput: MacSecureInputClient()),
+            permissions: permissions,
+            monitor: CGEventTapInputMonitor(secureInput: secureInput),
             copyController: SelectionCopyController(
                 clipboard: SystemPasteboardClient(),
                 poster: CGKeyboardEventPoster(),
-                extractor: KeyContentExtractor()
+                extractor: KeyContentExtractor(),
+                eligibility: eligibility
             ),
-            pasteController: PasteController(poster: CGKeyboardEventPoster()),
-            settingsStore: store
+            pasteController: PasteController(
+                poster: CGKeyboardEventPoster(),
+                eligibility: eligibility
+            ),
+            settingsStore: store,
+            secureInput: secureInput,
+            sessionSecurity: sessionSecurity,
+            eligibility: eligibility
         )
         super.init()
     }

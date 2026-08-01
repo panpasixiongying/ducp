@@ -12,9 +12,11 @@ enum DucpStatus: Equatable {
     case pendingConfirmation
 }
 
-/// 启用失败时抛出的错误。权限未全部授予时 `setEnabled(true)` 抛出该错误。
+/// 启用失败时抛出的错误。权限未全部授予或会话处于不安全状态（登录/锁屏）时
+/// `setEnabled(true)` 抛出对应错误。
 enum DucpPermissionError: Error, Equatable {
     case missingPermission
+    case unsafeSession
 }
 
 /// 装配 Task 1-6 全部组件的协调器：启停全局监听、驱动手势判定、编排复制/粘贴/确认。
@@ -37,7 +39,9 @@ final class DucpCoordinator: ObservableObject {
     private let pasteController: Pasting
     private let settingsStore: SettingsStore
     private let secureInput: SecureInputClient
-    private let doubleClickInterval: () -> TimeInterval
+    private let sessionSecurity: SessionSecurityClient
+    private let platform: CoordinatorPlatform
+    private let eligibility: ActionEligibilityChecking
 
     /// 当前手势判定器。启用时按用户双击间隔重建；禁用时清空。
     private var classifier: GestureClassifier?
@@ -49,7 +53,9 @@ final class DucpCoordinator: ObservableObject {
         pasteController: Pasting,
         settingsStore: SettingsStore = SettingsStore(),
         secureInput: SecureInputClient = MacSecureInputClient(),
-        doubleClickInterval: @escaping () -> TimeInterval = { NSEvent.doubleClickInterval }
+        sessionSecurity: SessionSecurityClient = MacSessionSecurityClient(),
+        platform: CoordinatorPlatform = AppKitCoordinatorPlatform(),
+        eligibility: ActionEligibilityChecking? = nil
     ) {
         self.permissions = permissions
         self.monitor = monitor
@@ -57,9 +63,17 @@ final class DucpCoordinator: ObservableObject {
         self.pasteController = pasteController
         self.settingsStore = settingsStore
         self.secureInput = secureInput
-        self.doubleClickInterval = doubleClickInterval
+        self.sessionSecurity = sessionSecurity
+        self.platform = platform
+        // 未显式注入资格检查器时，用同一组权限 / 安全输入 / 会话安全客户端构造，
+        // 与生产装配（AppDelegate 注入同一实例）保持一致。
+        self.eligibility = eligibility ?? ActionEligibilityChecker(
+            permissions: permissions,
+            secureInput: secureInput,
+            sessionSecurity: sessionSecurity
+        )
 
-        // 监听被系统禁用（并已自动重启一次）时通知 UI：回到未启用状态。
+        // 监听被系统禁用（并已自动重启一次）时通知 UI：fail-closed 完全停止监听。
         monitor.onTapDisabled = { [weak self] in
             Task { @MainActor in
                 self?.handleTapDisabled()
@@ -89,30 +103,55 @@ final class DucpCoordinator: ObservableObject {
     private func startMonitor() throws {
         guard permissionsGranted else {
             status = .disabled
+            settingsStore.settings.isEnabled = false
             throw DucpPermissionError.missingPermission
         }
-        classifier = GestureClassifier(doubleClickInterval: doubleClickInterval())
+        // 登录 / 锁屏会话：fail-closed，不安装监听。
+        guard !sessionSecurity.isUnsafeSession else {
+            status = .disabled
+            settingsStore.settings.isEnabled = false
+            throw DucpPermissionError.unsafeSession
+        }
+        classifier = GestureClassifier(doubleClickInterval: platform.doubleClickInterval)
         interactionState = .idle
         try monitor.start(makeEventHandler())
         status = .enabled
+        settingsStore.settings.isEnabled = true
     }
 
+    /// 停止监听并复位全部运行状态。持久化 `isEnabled` 同时写回 false，
+    /// 使菜单栏切换（读取 `settingsStore.settings.isEnabled`）与运行时一致。
     private func stopMonitor() {
         monitor.stop()
         classifier = nil
         interactionState = .idle
         status = .disabled
+        settingsStore.settings.isEnabled = false
     }
 
+    /// tap 被系统禁用：fail-closed 完全停止监听并清空状态，与持久化设置一致。
     private func handleTapDisabled() {
-        status = .disabled
+        stopMonitor()
     }
 
     // MARK: - 确认粘贴
 
     /// 用户确认粘贴：只有确认路径发送一次 `Cmd+V`，随后结束确认状态。
+    ///
+    /// 确认等待期间若权限 / 安全状态变为不合格，则取消本次确认（不发任何事件）；
+    /// 若已进入登录/锁屏会话则连带 fail-closed 停止监听。
     func confirmPendingPaste() {
         guard status == .pendingConfirmation else { return }
+        guard eligibility.isEligible else {
+            pasteController.cancelPaste()
+            interactionState.resolveConfirmation(paste: false)
+            if sessionSecurity.isUnsafeSession {
+                stopMonitor()
+            } else {
+                status = .enabled
+            }
+            return
+        }
         do {
             _ = try pasteController.confirmPaste()
         } catch {
@@ -127,7 +166,11 @@ final class DucpCoordinator: ObservableObject {
         guard status == .pendingConfirmation else { return }
         pasteController.cancelPaste()
         interactionState.resolveConfirmation(paste: false)
-        status = .enabled
+        if sessionSecurity.isUnsafeSession {
+            stopMonitor()
+        } else {
+            status = .enabled
+        }
     }
 
     // MARK: - 事件处理
@@ -136,11 +179,12 @@ final class DucpCoordinator: ObservableObject {
     /// RunLoop），因此可以在主执行器上同步判定并返回“放行/吞掉”，无需在
     /// 回调线程持有可变的判定状态。
     private func makeEventHandler() -> (InputEvent) -> InputDisposition {
-        { [weak self] event in
+        let platform = self.platform
+        return { [weak self] event in
             guard let self else { return .pass }
             // 防御性检查：若事件 Tap 回调不在主线程，则不尝试同步判定，直接放行，
             // 避免 `assumeIsolated` 在非主线程触发 trap。
-            guard Thread.isMainThread else { return .pass }
+            guard platform.isMainThread else { return .pass }
             return MainActor.assumeIsolated {
                 self.handleInput(event)
             }
@@ -148,6 +192,12 @@ final class DucpCoordinator: ObservableObject {
     }
 
     private func handleInput(_ event: InputEvent) -> InputDisposition {
+        // 登录/锁屏会话：fail-closed 停止监听并放行事件，绝不复制/粘贴。
+        if sessionSecurity.isUnsafeSession {
+            stopMonitor()
+            return .pass
+        }
+
         // 安全输入（全局开启或可访问性焦点为安全文本框）：一律放行，不交给控制器。
         guard !secureInput.isSecureInputActive,
               !secureInput.isSecureTextElementFocused() else {
@@ -167,8 +217,9 @@ final class DucpCoordinator: ObservableObject {
             break
 
         case .copyCandidate:
-            // 只有权限齐全且非安全输入时，才把复制候选交给复制控制器。
-            guard permissionsGranted else { return }
+            // 边界复核：资格不成立（权限撤销、安全输入、锁屏）则不交给复制控制器；
+            // 控制器发送 Cmd+C 前还会再做一次最终复核。
+            guard eligibility.isEligible else { return }
             let strategy = settingsStore.settings.textStrategy
             Task { [weak self] in
                 guard let self else { return }
@@ -179,10 +230,13 @@ final class DucpCoordinator: ObservableObject {
             }
 
         case .paste:
+            // 边界复核：每次生成的粘贴事件前都重新确认资格。
+            guard eligibility.isEligible else { return }
             _ = try? pasteController.requestPaste(action: .immediate)
 
         case .showConfirmation:
-            guard (try? pasteController.requestPaste(action: .confirm)) == .needsConfirmation else { return }
+            guard eligibility.isEligible,
+                  (try? pasteController.requestPaste(action: .confirm)) == .needsConfirmation else { return }
             interactionState.beginConfirmation()
             status = .pendingConfirmation
         }

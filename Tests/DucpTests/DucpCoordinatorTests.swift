@@ -13,7 +13,8 @@ final class DucpCoordinatorTests: XCTestCase {
             permissions: FakePermissions(accessibility: true, inputMonitoring: true),
             monitor: monitor,
             copyController: FakeCopyController(result: .copied),
-            pasteController: FakePasteController()
+            pasteController: FakePasteController(),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false)
         )
 
         try coordinator.setEnabled(true)
@@ -28,7 +29,8 @@ final class DucpCoordinatorTests: XCTestCase {
             permissions: FakePermissions(accessibility: false, inputMonitoring: true),
             monitor: monitor,
             copyController: FakeCopyController(result: .copied),
-            pasteController: FakePasteController()
+            pasteController: FakePasteController(),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false)
         )
 
         XCTAssertThrowsError(try coordinator.setEnabled(true))
@@ -197,6 +199,196 @@ final class DucpCoordinatorTests: XCTestCase {
         XCTAssertEqual(context.paste.pasteCount, 0)
     }
 
+    // MARK: - Fix Round 1: 会话安全（登录/锁屏）
+
+    func testEnableFailsClosedWhenSessionIsUnsafe() throws {
+        let monitor = FakeInputMonitor()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: FakeCopyController(result: .copied),
+            pasteController: FakePasteController(),
+            settingsStore: store,
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: true),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5)
+        )
+
+        XCTAssertThrowsError(try coordinator.setEnabled(true)) { error in
+            XCTAssertEqual(error as? DucpPermissionError, .unsafeSession)
+        }
+        XCTAssertEqual(monitor.startCount, 0)
+        XCTAssertEqual(coordinator.status, .disabled)
+        XCTAssertFalse(store.settings.isEnabled)
+    }
+
+    func testRuntimeUnsafeSessionStopsMonitorAndPasses() throws {
+        let context = makeContext()
+        XCTAssertEqual(context.monitor.startCount, 1)
+
+        context.sessionSecurity.isUnsafeSession = true
+        let result = dispatchDragEnd(on: context.monitor)
+
+        XCTAssertEqual(result, .pass)
+        XCTAssertEqual(context.monitor.stopCount, 1)
+        XCTAssertEqual(context.coordinator.status, .disabled)
+        XCTAssertFalse(context.store.settings.isEnabled)
+        XCTAssertTrue(context.copy.strategies.isEmpty)
+    }
+
+    func testTapDisabledStopsMonitorAndPersistsDisabled() async {
+        let context = makeContext()
+        XCTAssertTrue(context.store.settings.isEnabled)
+
+        context.monitor.onTapDisabled?()
+        await waitUntilSettled(context)
+
+        XCTAssertEqual(context.monitor.stopCount, 1)
+        XCTAssertEqual(context.coordinator.status, .disabled)
+        XCTAssertFalse(context.store.settings.isEnabled)
+    }
+
+    // MARK: - Fix Round 1: 持久化状态与运行时一致
+
+    func testDisablePersistsIsEnabledFalse() throws {
+        let context = makeContext()
+        XCTAssertTrue(context.store.settings.isEnabled)
+
+        try context.coordinator.setEnabled(false)
+
+        XCTAssertFalse(context.store.settings.isEnabled)
+        XCTAssertEqual(context.coordinator.status, .disabled)
+    }
+
+    func testEnableFailurePersistsDisabled() throws {
+        let context = makeContext(accessibility: false)
+
+        XCTAssertEqual(context.monitor.startCount, 0)
+        XCTAssertEqual(context.coordinator.status, .disabled)
+        XCTAssertFalse(context.store.settings.isEnabled)
+    }
+
+    // MARK: - Fix Round 1: 每次生成事件前的资格复核
+
+    func testImmediatePasteDoesNotPostWhenIneligible() throws {
+        let context = makeContext(pasteAction: .immediate, eligibility: FakeEligibility(isEligible: false))
+        armCopy(context)
+
+        _ = dispatchDoubleClick(on: context.monitor, firstAt: 50, secondAt: 50.2)
+
+        XCTAssertEqual(context.paste.pasteCount, 0)
+        XCTAssertEqual(context.coordinator.status, .enabled)
+    }
+
+    func testConfirmBlockedByIneligibleStateDoesNotPost() throws {
+        let eligibility = FakeEligibility(isEligible: true)
+        let context = makeContext(pasteAction: .confirm, eligibility: eligibility)
+        armCopy(context)
+        _ = dispatchDoubleClick(on: context.monitor, firstAt: 50, secondAt: 50.2)
+        XCTAssertEqual(context.coordinator.status, .pendingConfirmation)
+
+        eligibility.isEligible = false
+        context.coordinator.confirmPendingPaste()
+
+        XCTAssertEqual(context.paste.pasteCount, 0)
+        XCTAssertEqual(context.coordinator.status, .enabled)
+    }
+
+    func testConfirmBlockedByUnsafeSessionStopsMonitor() throws {
+        let context = makeContext(pasteAction: .confirm)
+        armCopy(context)
+        _ = dispatchDoubleClick(on: context.monitor, firstAt: 50, secondAt: 50.2)
+        XCTAssertEqual(context.coordinator.status, .pendingConfirmation)
+
+        context.sessionSecurity.isUnsafeSession = true
+        context.coordinator.confirmPendingPaste()
+
+        XCTAssertEqual(context.paste.pasteCount, 0)
+        XCTAssertEqual(context.monitor.stopCount, 1)
+        XCTAssertEqual(context.coordinator.status, .disabled)
+        XCTAssertFalse(context.store.settings.isEnabled)
+    }
+
+    func testCopyCandidateDoesNotDispatchWhenIneligible() async throws {
+        let context = makeContext(eligibility: FakeEligibility(isEligible: false))
+
+        let result = dispatchDragEnd(on: context.monitor)
+
+        XCTAssertEqual(result, .pass)
+        await waitUntilSettled(context)
+        XCTAssertTrue(context.copy.strategies.isEmpty)
+        XCTAssertEqual(context.coordinator.interactionState, .idle)
+    }
+
+    func testCopyBoundaryRechecksEligibilityAfterDispatch() async throws {
+        let eligibility = FakeEligibility(isEligible: true)
+        let clipboard = FakeClipboard(changeCount: 1, payloadKind: .empty, text: nil)
+        let poster = FakeKeyboardPoster()
+        let copyController = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: KeyContentExtractor(),
+            eligibility: eligibility
+        )
+        let monitor = FakeInputMonitor()
+        let paste = FakePasteController()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copyController,
+            pasteController: paste,
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            eligibility: eligibility
+        )
+        try coordinator.setEnabled(true)
+
+        // 触发复制候选：协调器判定时资格成立，把候选交给复制控制器。
+        _ = monitor.dispatch(.primaryMouseDown(at: 10, location: .zero))
+        _ = monitor.dispatch(.primaryMouseDragged(at: 10.01, location: CGPoint(x: 50, y: 0)))
+        let dragEnd = monitor.dispatch(.primaryMouseUp(at: 10.02, location: CGPoint(x: 50, y: 0)))
+        XCTAssertEqual(dragEnd, .pass)
+
+        // 异步复制任务执行前资格变为不成立（模拟权限/安全状态变化）。
+        eligibility.isEligible = false
+        await waitUntilSettled(coordinator)
+
+        XCTAssertEqual(poster.copyCount, 0)
+        XCTAssertEqual(coordinator.interactionState, .idle)
+    }
+
+    func testNonMainThreadHandlerPassesThrough() throws {
+        let monitor = FakeInputMonitor()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: FakeCopyController(result: .copied),
+            pasteController: FakePasteController(),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5, isMainThread: false)
+        )
+        try coordinator.setEnabled(true)
+
+        let result = monitor.dispatch(.primaryMouseDown(at: 1, location: .zero))
+
+        XCTAssertEqual(result, .pass)
+    }
+
     // MARK: - 帮助方法
 
     private struct Context {
@@ -204,6 +396,8 @@ final class DucpCoordinatorTests: XCTestCase {
         let monitor: FakeInputMonitor
         let copy: FakeCopyController
         let paste: FakePasteController
+        let sessionSecurity: FakeSessionSecurity
+        let store: SettingsStore
     }
 
     private func makeContext(
@@ -212,7 +406,8 @@ final class DucpCoordinatorTests: XCTestCase {
         pasteAction: PasteAction = .immediate,
         pasteTrigger: PasteTrigger = .nextDoubleClick,
         copyResult: CopyResult = .copied,
-        secureInput: FakeSecureInput = FakeSecureInput(active: false)
+        secureInput: FakeSecureInput = FakeSecureInput(active: false),
+        eligibility: ActionEligibilityChecking? = nil
     ) -> Context {
         let monitor = FakeInputMonitor()
         let copy = FakeCopyController(result: copyResult)
@@ -224,6 +419,7 @@ final class DucpCoordinatorTests: XCTestCase {
             pasteAction: pasteAction,
             textStrategy: .keyContent
         )
+        let session = FakeSessionSecurity(isUnsafeSession: false)
         let coordinator = DucpCoordinator(
             permissions: FakePermissions(accessibility: accessibility, inputMonitoring: inputMonitoring),
             monitor: monitor,
@@ -231,10 +427,19 @@ final class DucpCoordinatorTests: XCTestCase {
             pasteController: paste,
             settingsStore: store,
             secureInput: secureInput,
-            doubleClickInterval: { 0.5 }
+            sessionSecurity: session,
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            eligibility: eligibility
         )
         try? coordinator.setEnabled(true)
-        return Context(coordinator: coordinator, monitor: monitor, copy: copy, paste: paste)
+        return Context(
+            coordinator: coordinator,
+            monitor: monitor,
+            copy: copy,
+            paste: paste,
+            sessionSecurity: session,
+            store: store
+        )
     }
 
     private func armCopy(_ context: Context, at timestamp: TimeInterval = 50) {
@@ -270,6 +475,13 @@ final class DucpCoordinatorTests: XCTestCase {
 
     /// 等待复制候选的不成功路径（复制未成功时状态保持 idle）落定。
     private func waitUntilSettled(_ context: Context) async {
+        for _ in 0..<100 {
+            await Task.yield()
+        }
+    }
+
+    /// 等待给定协调器上的异步副作用（复制候选任务）落定。
+    private func waitUntilSettled(_ coordinator: DucpCoordinator) async {
         for _ in 0..<100 {
             await Task.yield()
         }

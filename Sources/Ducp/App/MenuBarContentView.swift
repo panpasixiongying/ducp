@@ -31,18 +31,18 @@ struct MenuBarContentView: View {
         .frame(width: 260)
     }
 
-    /// 切换控件反映协调器的实际运行状态；同时把用户的期望持久化到设置存储。
+    /// 切换控件以持久化设置为单一事实来源：协调器在启停成功/失败、tap 被禁用、
+    /// 进入登录/锁屏会话时同步写回 `settingsStore.settings.isEnabled`，因此开关
+    /// 始终反映真实的持久化期望，不再依赖运行时状态的临时值。
     private var isEnabledBinding: Binding<Bool> {
         Binding(
-            get: { coordinator.status == .enabled },
+            get: { settingsStore.settings.isEnabled },
             set: { newValue in
-                settingsStore.settings.isEnabled = newValue
                 if newValue {
                     do {
                         try coordinator.setEnabled(true)
                     } catch {
-                        // 权限未全部授予：保持关闭，界面显示“打开系统设置”入口。
-                        settingsStore.settings.isEnabled = false
+                        // 权限未全部授予或会话不安全：协调器已把 isEnabled 写回 false。
                     }
                 } else {
                     try? coordinator.setEnabled(false)

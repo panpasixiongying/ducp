@@ -10,7 +10,7 @@ private final class FailingKeyboardPoster: KeyboardEventPosting {
 final class PasteControllerTests: XCTestCase {
     func testImmediatePastePostsExactlyOnePasteEvent() throws {
         let poster = FakeKeyboardPoster()
-        let result = try PasteController(poster: poster).requestPaste(action: .immediate)
+        let result = try PasteController(poster: poster, eligibility: FakeEligibility()).requestPaste(action: .immediate)
 
         XCTAssertEqual(result, .posted)
         XCTAssertEqual(poster.pasteCount, 1)
@@ -18,7 +18,7 @@ final class PasteControllerTests: XCTestCase {
 
     func testConfirmRequestDoesNotPost() throws {
         let poster = FakeKeyboardPoster()
-        let result = try PasteController(poster: poster).requestPaste(action: .confirm)
+        let result = try PasteController(poster: poster, eligibility: FakeEligibility()).requestPaste(action: .confirm)
 
         XCTAssertEqual(result, .needsConfirmation)
         XCTAssertEqual(poster.pasteCount, 0)
@@ -26,7 +26,7 @@ final class PasteControllerTests: XCTestCase {
 
     func testConfirmPastePostsExactlyOneEvent() throws {
         let poster = FakeKeyboardPoster()
-        let controller = PasteController(poster: poster)
+        let controller = PasteController(poster: poster, eligibility: FakeEligibility())
 
         _ = try controller.requestPaste(action: .confirm)
         let result = try controller.confirmPaste()
@@ -37,7 +37,7 @@ final class PasteControllerTests: XCTestCase {
 
     func testCancelConfirmationDoesNotPost() throws {
         let poster = FakeKeyboardPoster()
-        let controller = PasteController(poster: poster)
+        let controller = PasteController(poster: poster, eligibility: FakeEligibility())
 
         _ = try controller.requestPaste(action: .confirm)
         controller.cancelPaste()
@@ -46,7 +46,43 @@ final class PasteControllerTests: XCTestCase {
     }
 
     func testPostPasteFailureThrows() {
-        let controller = PasteController(poster: FailingKeyboardPoster())
+        let controller = PasteController(poster: FailingKeyboardPoster(), eligibility: FakeEligibility())
         XCTAssertThrowsError(try controller.requestPaste(action: .immediate))
+    }
+
+    // MARK: - 资格边界
+
+    func testImmediatePasteBlockedWhenIneligible() throws {
+        let poster = FakeKeyboardPoster()
+        let controller = PasteController(poster: poster, eligibility: FakeEligibility(isEligible: false))
+
+        let result = try controller.requestPaste(action: .immediate)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.pasteCount, 0)
+    }
+
+    func testConfirmPasteBlockedWhenIneligible() throws {
+        let poster = FakeKeyboardPoster()
+        let controller = PasteController(poster: poster, eligibility: FakeEligibility(isEligible: false))
+
+        let result = try controller.confirmPaste()
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.pasteCount, 0)
+    }
+
+    func testConfirmPasteRechecksEligibilityAtBoundary() throws {
+        let eligibility = FakeEligibility(isEligible: true)
+        let poster = FakeKeyboardPoster()
+        let controller = PasteController(poster: poster, eligibility: eligibility)
+
+        _ = try controller.requestPaste(action: .confirm)
+        // 确认等待期间资格失效：最终 confirmPaste 不再发送事件。
+        eligibility.isEligible = false
+        let result = try controller.confirmPaste()
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.pasteCount, 0)
     }
 }

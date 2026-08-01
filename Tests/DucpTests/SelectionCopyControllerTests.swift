@@ -41,7 +41,8 @@ final class SelectionCopyControllerTests: XCTestCase {
         let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
         let clipboard = FakeClipboard(changeCount: 4, payloadKind: .textOnly, text: text)
         let poster = FakeKeyboardPoster { clipboard.changeCount = 5 }
-        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init(),
+            eligibility: FakeEligibility())
 
         let result = await controller.copySelection(strategy: .keyContent)
 
@@ -53,7 +54,8 @@ final class SelectionCopyControllerTests: XCTestCase {
         let controller = SelectionCopyController(
             clipboard: FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil),
             poster: FakeKeyboardPoster(),
-            extractor: .init()
+            extractor: .init(),
+            eligibility: FakeEligibility()
         )
 
         let result = await controller.copySelection(strategy: .keyContent)
@@ -63,7 +65,8 @@ final class SelectionCopyControllerTests: XCTestCase {
     func testNonTextClipboardIsNotRewrittenAfterCopy() async {
         let clipboard = FakeClipboard(changeCount: 1, payloadKind: .containsNonText, text: "Key: ducp")
         let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
-        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init(),
+            eligibility: FakeEligibility())
 
         let result = await controller.copySelection(strategy: .keyContent)
         XCTAssertEqual(result, .copied)
@@ -74,7 +77,8 @@ final class SelectionCopyControllerTests: XCTestCase {
         let controller = SelectionCopyController(
             clipboard: FakeClipboard(changeCount: 0, payloadKind: .empty, text: nil),
             poster: FailingKeyboardPoster(),
-            extractor: .init()
+            extractor: .init(),
+            eligibility: FakeEligibility()
         )
 
         let result = await controller.copySelection(strategy: .keyContent)
@@ -85,7 +89,8 @@ final class SelectionCopyControllerTests: XCTestCase {
         let text = String(repeating: "没有明确字段的完整句子。", count: 20)
         let clipboard = FakeClipboard(changeCount: 1, payloadKind: .textOnly, text: text)
         let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
-        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init(),
+            eligibility: FakeEligibility())
 
         let result = await controller.copySelection(strategy: .keyContent)
         XCTAssertEqual(result, .copied)
@@ -97,7 +102,8 @@ final class SelectionCopyControllerTests: XCTestCase {
         let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
         let clipboard = FakeClipboard(changeCount: 1, payloadKind: .textOnly, text: text)
         let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
-        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init(),
+            eligibility: FakeEligibility())
 
         let result = await controller.copySelection(strategy: .entireSelection)
         XCTAssertEqual(result, .copied)
@@ -108,12 +114,50 @@ final class SelectionCopyControllerTests: XCTestCase {
         let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
         let clipboard = ConcurrentWriteFakeClipboard(changeCount: 4, payloadKind: .textOnly, text: text)
         let poster = FakeKeyboardPoster { clipboard.changeCount = 5 }
-        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init(),
+            eligibility: FakeEligibility())
 
         let result = await controller.copySelection(strategy: .keyContent)
 
         XCTAssertEqual(result, .copied)
         XCTAssertNil(clipboard.replacedText)
         XCTAssertEqual(clipboard.plainText(), text)
+    }
+
+    // MARK: - 资格边界
+
+    func testCopyDoesNotPostWhenIneligible() async {
+        let clipboard = FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil)
+        let poster = FakeKeyboardPoster()
+        let controller = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: FakeEligibility(isEligible: false)
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.copyCount, 0)
+    }
+
+    func testCopyRechecksEligibilityImmediatelyBeforePosting() async {
+        let eligibility = FakeEligibility(isEligible: true)
+        let clipboard = FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil)
+        let poster = FakeKeyboardPoster()
+        let controller = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+
+        // 模拟协调器判定之后、实际发送 Cmd+C 之前资格失效（权限撤销/进入安全输入/锁屏）。
+        eligibility.isEligible = false
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.copyCount, 0)
     }
 }

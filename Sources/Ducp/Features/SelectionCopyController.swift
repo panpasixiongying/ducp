@@ -32,14 +32,25 @@ final class SelectionCopyController: SelectionCopying {
     private let clipboard: ClipboardClient
     private let poster: KeyboardEventPosting
     private let extractor: KeyContentExtractor
+    private let eligibility: ActionEligibilityChecking
 
-    init(clipboard: ClipboardClient, poster: KeyboardEventPosting, extractor: KeyContentExtractor) {
+    init(
+        clipboard: ClipboardClient,
+        poster: KeyboardEventPosting,
+        extractor: KeyContentExtractor,
+        eligibility: ActionEligibilityChecking
+    ) {
         self.clipboard = clipboard
         self.poster = poster
         self.extractor = extractor
+        self.eligibility = eligibility
     }
 
     func copySelection(strategy: TextStrategy) async -> CopyResult {
+        // 最终资格复核：在发送合成 Cmd+C 的前一刻再次确认权限与安全状态。若协调器
+        // 判定后权限被撤销、进入安全输入或锁屏，则不再生成事件（fail-closed）。
+        guard eligibility.isEligible else { return .unavailable }
+
         // 发送复制前记录 changeCount：只有其推进才说明目标应用真的把选区写入了剪贴板。
         let snapshotChangeCount = clipboard.changeCount
 

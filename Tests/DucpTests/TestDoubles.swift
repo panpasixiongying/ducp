@@ -1,3 +1,4 @@
+import Foundation
 @testable import Ducp
 
 /// Task 4 测试替身：可编程的剪贴板。Task 5 复用同一替身驱动控制器测试。
@@ -100,13 +101,41 @@ final class FakePasteController: Pasting {
     func cancelPaste() {}
 }
 
-/// Task 7 测试替身：可编程的权限客户端。
+/// Task 7 测试替身：可编程的权限客户端。属性可变，便于测试判定与执行之间
+/// 权限被撤销的过渡场景。
 final class FakePermissions: PermissionClient {
-    let accessibilityGranted: Bool
-    let inputMonitoringGranted: Bool
+    var accessibilityGranted: Bool
+    var inputMonitoringGranted: Bool
     init(accessibility: Bool, inputMonitoring: Bool) {
         accessibilityGranted = accessibility
         inputMonitoringGranted = inputMonitoring
     }
     func openPrivacySettings() {}
+}
+
+/// Task 7 fix 测试替身：可编程的会话安全客户端。
+final class FakeSessionSecurity: SessionSecurityClient {
+    var isUnsafeSession: Bool
+    init(isUnsafeSession: Bool = false) {
+        self.isUnsafeSession = isUnsafeSession
+    }
+}
+
+/// Task 7 fix 测试替身：可编程的资格检查器。协调器与控制器共享同一个实例，
+/// 翻转变量的值即可模拟权限 / 安全状态在判定与执行之间变化。
+final class FakeEligibility: ActionEligibilityChecking {
+    var isEligible: Bool
+    init(isEligible: Bool = true) {
+        self.isEligible = isEligible
+    }
+}
+
+/// Task 7 fix 测试替身：可编程的协调器平台。
+final class FakeCoordinatorPlatform: CoordinatorPlatform {
+    var doubleClickInterval: TimeInterval
+    var isMainThread: Bool
+    init(doubleClickInterval: TimeInterval = 0.5, isMainThread: Bool = true) {
+        self.doubleClickInterval = doubleClickInterval
+        self.isMainThread = isMainThread
+    }
 }
