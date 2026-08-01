@@ -29,9 +29,12 @@ struct InputModifiers: OptionSet, Equatable {
 /// `timestamp` 为 `TimeInterval`（epoch 秒），由 `GestureClassifier` 同时用于
 /// 双击间隔判定与交互状态过期判定；事件适配器在转换时注入当前时间。
 /// `location` 是全局屏幕坐标，用于区分普通点击与拖动（复制候选）。
+/// `mouseDragged` 让手势判定跟踪拖动过程中指针曾到达的最远距离：即使拖出阈值后
+/// 又回到按下位置附近才抬起，仍按拖动处理。
 struct InputEvent: Equatable {
     enum Kind: Equatable {
         case mouseDown
+        case mouseDragged
         case mouseUp
     }
 
@@ -46,6 +49,14 @@ struct InputEvent: Equatable {
         modifiers: InputModifiers = []
     ) -> InputEvent {
         InputEvent(kind: .mouseDown, timestamp: timestamp, location: location, modifiers: modifiers)
+    }
+
+    static func primaryMouseDragged(
+        at timestamp: TimeInterval,
+        location: CGPoint,
+        modifiers: InputModifiers = []
+    ) -> InputEvent {
+        InputEvent(kind: .mouseDragged, timestamp: timestamp, location: location, modifiers: modifiers)
     }
 
     static func primaryMouseUp(

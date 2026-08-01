@@ -16,8 +16,9 @@ enum InputMonitorError: Error, Equatable {
 
 /// 用 `CGEventTap` 监听主键鼠标事件的 macOS 适配器。
 ///
-/// - 在 `.cgSessionEventTap` 安装只读监听，把普通鼠标事件转换为 `InputEvent`，
-///   交给协调器提供的处理器；处理器返回的 `InputDisposition` 决定原样放行或吞掉。
+/// - 在 `.cgSessionEventTap` 安装**主动**监听（非 `listenOnly`），把普通鼠标事件转换为
+///   `InputEvent`，交给协调器提供的处理器；处理器返回的 `InputDisposition` 决定原样
+///   放行（回调返回事件）或吞掉（回调返回 nil）。
 /// - 带私有生成标记的事件（应用自己合成的 `Cmd+C` / `Cmd+V`）一律放行，不会再次
 ///   成为复制候选。
 /// - 安全输入开启时一律放行，且不调用处理器（不交给控制器）。
@@ -31,6 +32,12 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
     private(set) var restartCount = 0
 
     var onTapDisabled: (() -> Void)?
+
+    /// 监听被系统禁用后重新启用底层事件源的动作。
+    ///
+    /// `start()` 会把生产实现设为“重新启用当前 `CFMachPort`”；测试可注入计数替身
+    /// 观察“只重启一次”的策略，而不创建真实的全局事件监听。
+    var reenableTap: (() -> Void)?
 
     init(secureInput: SecureInputClient, onTapDisabled: (() -> Void)? = nil) {
         self.secureInput = secureInput
@@ -54,7 +61,7 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
         guard let newTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .listenOnly,
+            options: CGEventTapOptions(rawValue: 0)!, // 主动监听（非 listenOnly）：回调返回 nil 即吞掉事件。
             eventsOfInterest: Self.eventMask,
             callback: Self.tapCallback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
@@ -64,6 +71,10 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
         }
 
         tap = newTap
+        reenableTap = { [weak self] in
+            guard let self, let tap = self.tap else { return }
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
         if let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, newTap, 0) {
             runLoopSource = source
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -79,12 +90,14 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
         tap = nil
         runLoopSource = nil
         handler = nil
+        reenableTap = nil
         restartCount = 0
     }
 
-    /// 只关心主键按下/抬起。Tap 禁用事件由系统直接送达回调，无需加入掩码。
+    /// 只关心主键按下/拖动/抬起。Tap 禁用事件由系统直接送达回调，无需加入掩码。
     static var eventMask: CGEventMask {
         CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
+            | CGEventMask(1 << CGEventType.leftMouseDragged.rawValue)
             | CGEventMask(1 << CGEventType.leftMouseUp.rawValue)
     }
 
@@ -97,6 +110,8 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
         switch type {
         case .leftMouseDown:
             return .primaryMouseDown(at: Date().timeIntervalSince1970, location: location, modifiers: modifiers)
+        case .leftMouseDragged:
+            return .primaryMouseDragged(at: Date().timeIntervalSince1970, location: location, modifiers: modifiers)
         case .leftMouseUp:
             return .primaryMouseUp(at: Date().timeIntervalSince1970, location: location, modifiers: modifiers)
         default:
@@ -123,7 +138,7 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
         }
 
         // 只转换主键鼠标事件；其它事件原样放行。
-        guard type == .leftMouseDown || type == .leftMouseUp else { return true }
+        guard type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp else { return true }
 
         // 安全输入：一律放行，绝不交给控制器。
         if secureInput.isSecureInputActive {
@@ -138,9 +153,7 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
     private func handleTapDisabled(type: CGEventType) {
         guard restartCount == 0 else { return }
         restartCount += 1
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
+        reenableTap?()
         onTapDisabled?()
     }
 

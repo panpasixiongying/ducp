@@ -654,6 +654,37 @@ struct GestureClassifier {
 - **范围说明**：未创建 `DucpCoordinator` 或任何 UI；`GlobalInputMonitoring` 协议
   按 brief 步骤 3 增加 `onTapDisabled` 属性以便协调器（Task 7）接收禁用通知。
 
+### Task 6 评审修复报告
+
+严格 TDD 修复 `review-e90eacc..cacbc1f` 的五条评审意见；先改测试、确认编译失败
+（RED），再实现、`swift test` 全绿（GREEN），`swift build` 通过。
+
+- **主动监听（非 `listenOnly`）**：`CGEventTapInputMonitor.start()` 改用
+  `CGEventTapOptions(rawValue: 0)`（即 `.default`，主动监听），回调返回 nil 才真正
+  吞掉事件；原来的 `.listenOnly` 会无条件放行，抑制无效。
+- **第二次合格点击从 `mouseDown` 一直抑制到匹配的 `mouseUp`**：双击判定移到第二次
+  点击的 `mouseDown`——在间隔与距离内且状态机返回 `.paste` 时，立即返回
+  `.suppressAndPaste` / `.suppressAndShowConfirmation`（决定粘贴/确认），并置
+  `suppressNextMouseUp`，让紧随的 `mouseUp` 也返回新增的 `.suppressOnly`
+  （`disposition == .suppress, outcome == .none`），避免第二次按下漏进目标应用、
+  也避免按钮卡在按下态。第一次点击（按下+抬起）完整放行。原 brief 中只送
+  `mouseUp` 的双击测试已改为完整 `mouseDown`+`mouseUp` 序列。
+- **`mouseDragged` 输入模型与掩码**：`InputEvent.Kind` 增加 `.mouseDragged` 及
+  `primaryMouseDragged` 工厂；`CGEventTapInputMonitor` 把 `.leftMouseDragged` 加入
+  `eventMask`、`convert` 和 `shouldPass`。`GestureClassifier` 跟踪拖动过程中相对按下
+  位置的最远距离 `maxDragDistance`，抬起时 `maxDragDistance > dragThreshold ||`
+  终点距离超阈值都算拖动 → `.copyCandidate`，因此“拖出阈值后回到按下位置附近才抬起”
+  仍是复制候选。
+- **重启测试用依赖注入强化**：新增 `reenableTap` 闭包接缝（生产实现由 `start()` 设为
+  重新启用当前 `CFMachPort`；`stop()` 清空），`handleTapDisabled` 改为调用该接缝。
+  重启测试注入计数替身，同时断言 `restartCount`、`reenableTap` 调用次数与
+  `onTapDisabled` 通知次数都是 1，且重复禁用不再重启；测试全程不创建真实全局监听。
+- **`FakeInputMonitor` 完整符合协议**：在 `TestDoubles.swift` 增加 `FakeInputMonitor`，
+  完整实现 `GlobalInputMonitoring`（含 `onTapDisabled`），供协调器（Task 7）启停与
+  禁用通知测试使用；新增对应一致性测试。
+- **回归**：`swift test` 113 个测试全部通过（此前 108 个 + 新增 5 个），`swift build`
+  成功。
+
 ## Task 7: 装配协调器和 SwiftUI 菜单栏界面
 
 **文件：**

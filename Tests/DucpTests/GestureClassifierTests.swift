@@ -21,15 +21,24 @@ final class GestureClassifierTests: XCTestCase {
         var classifier = GestureClassifier(doubleClickInterval: 0.5)
         var state = InteractionState.copiedAwaitingPaste(expiresAt: Date(timeIntervalSince1970: 100))
 
-        // 第一次点击放行，给目标应用获得焦点并定位插入光标。
+        // 第一次点击完整放行（按下 + 抬起），目标应用获得焦点并定位插入光标。
         XCTAssertEqual(
-            classifier.handle(.primaryMouseUp(at: 40), settings: settings(.nextDoubleClick), state: &state),
+            classifier.handle(.primaryMouseDown(at: 40), settings: settings(.nextDoubleClick), state: &state),
             .pass
         )
-        // 第二次点击在双击窗口内且复制候选仍有效：只抑制这第二次点击并触发粘贴。
         XCTAssertEqual(
-            classifier.handle(.primaryMouseUp(at: 40.2), settings: settings(.nextDoubleClick), state: &state),
+            classifier.handle(.primaryMouseUp(at: 40.1), settings: settings(.nextDoubleClick), state: &state),
+            .pass
+        )
+        // 第二次合格点击：在第二次 mouseDown 时决定并抑制，匹配的 mouseUp 也被吞掉，
+        // 目标应用只会看到第一次点击。
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseDown(at: 40.2), settings: settings(.nextDoubleClick), state: &state),
             .suppressAndPaste
+        )
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseUp(at: 40.3), settings: settings(.nextDoubleClick), state: &state),
+            .suppressOnly
         )
     }
 
@@ -37,28 +46,34 @@ final class GestureClassifierTests: XCTestCase {
         var classifier = GestureClassifier(doubleClickInterval: 0.5)
         var state = InteractionState.idle
 
-        // 未武装复制候选时，普通双击一律放行，保持目标应用原有行为。
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 10), settings: settings(.nextDoubleClick), state: &state), .pass)
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 10.2), settings: settings(.nextDoubleClick), state: &state), .pass)
+        // 未武装复制候选时，普通双击的两次点击（按下+抬起）一律放行。
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 10), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 10.1), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 10.2), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 10.3), settings: settings(.nextDoubleClick), state: &state), .pass)
     }
 
     func testExpiredCopyAwaitingPasteDoesNotSuppressSecondClick() {
         var classifier = GestureClassifier(doubleClickInterval: 5)
         var state = InteractionState.copiedAwaitingPaste(expiresAt: Date(timeIntervalSince1970: 100))
 
-        // 两次点击都在双击窗口内，但第二次点击发生在 60 秒过期之后：状态机返回 .ignore，
-        // 两次点击都放行，不触发粘贴。
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 99), settings: settings(.nextDoubleClick), state: &state), .pass)
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 101), settings: settings(.nextDoubleClick), state: &state), .pass)
+        // 两次点击都在双击窗口内，但第二次按下发生在 60 秒过期之后：状态机返回 .ignore，
+        // 第二次按下一律放行，不触发粘贴。
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 99), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 99.1), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 101), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 101.1), settings: settings(.nextDoubleClick), state: &state), .pass)
     }
 
     func testSecondClickOutsideDoubleClickIntervalPasses() {
         var classifier = GestureClassifier(doubleClickInterval: 0.5)
         var state = InteractionState.copiedAwaitingPaste(expiresAt: Date(timeIntervalSince1970: 100))
 
-        // 第二次点击超出用户双击间隔：即使复制候选仍有效，也不抑制，状态保持武装。
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 40), settings: settings(.nextDoubleClick), state: &state), .pass)
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 41), settings: settings(.nextDoubleClick), state: &state), .pass)
+        // 第二次按下超出用户双击间隔：即使复制候选仍有效，也不抑制，状态保持武装。
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 40), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 40.1), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 41), settings: settings(.nextDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 41.1), settings: settings(.nextDoubleClick), state: &state), .pass)
     }
 
     func testConfirmActionSuppressesSecondClickAndRequestsConfirmation() {
@@ -67,9 +82,11 @@ final class GestureClassifierTests: XCTestCase {
         var configured = settings(.nextDoubleClick)
         configured.pasteAction = .confirm
 
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 40), settings: configured, state: &state), .pass)
-        // 确认模式：仍抑制第二次点击，但动作是显示确认而非立即粘贴。
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 40.2), settings: configured, state: &state), .suppressAndShowConfirmation)
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 40), settings: configured, state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 40.1), settings: configured, state: &state), .pass)
+        // 确认模式：第二次按下仍被抑制，但动作是显示确认而非立即粘贴。
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 40.2), settings: configured, state: &state), .suppressAndShowConfirmation)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 40.3), settings: configured, state: &state), .suppressOnly)
     }
 
     // MARK: - Shift + 双击
@@ -79,22 +96,32 @@ final class GestureClassifierTests: XCTestCase {
         var state = InteractionState.idle
 
         // 未按住 Shift 的双击在 Shift 触发模式下不会被拦截。
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 1), settings: settings(.shiftDoubleClick), state: &state), .pass)
-        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 1.2), settings: settings(.shiftDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 1), settings: settings(.shiftDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 1.1), settings: settings(.shiftDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseDown(at: 1.2), settings: settings(.shiftDoubleClick), state: &state), .pass)
+        XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 1.3), settings: settings(.shiftDoubleClick), state: &state), .pass)
     }
 
     func testShiftDoubleClickPastesWhenShiftIsHeld() {
         var classifier = GestureClassifier(doubleClickInterval: 0.5)
         var state = InteractionState.idle
 
-        // 按住 Shift 的双击在 Shift 触发模式下抑制第二次点击并触发粘贴。
+        // 按住 Shift 的双击在 Shift 触发模式下抑制第二次按下并触发粘贴。
         XCTAssertEqual(
-            classifier.handle(.primaryMouseUp(at: 1, modifiers: [.shift]), settings: settings(.shiftDoubleClick), state: &state),
+            classifier.handle(.primaryMouseDown(at: 1, modifiers: [.shift]), settings: settings(.shiftDoubleClick), state: &state),
             .pass
         )
         XCTAssertEqual(
-            classifier.handle(.primaryMouseUp(at: 1.2, modifiers: [.shift]), settings: settings(.shiftDoubleClick), state: &state),
+            classifier.handle(.primaryMouseUp(at: 1.1, modifiers: [.shift]), settings: settings(.shiftDoubleClick), state: &state),
+            .pass
+        )
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseDown(at: 1.2, modifiers: [.shift]), settings: settings(.shiftDoubleClick), state: &state),
             .suppressAndPaste
+        )
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseUp(at: 1.3, modifiers: [.shift]), settings: settings(.shiftDoubleClick), state: &state),
+            .suppressOnly
         )
     }
 
@@ -115,6 +142,45 @@ final class GestureClassifierTests: XCTestCase {
             state: &state
         )
         XCTAssertEqual(result, GestureResult.copyCandidate)
+    }
+
+    func testDragThatCrossesThresholdThenReturnsIsStillCopyCandidate() {
+        var classifier = GestureClassifier(doubleClickInterval: 0.5)
+        var state = InteractionState.idle
+
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseDown(at: 1, location: .zero), settings: settings(.nextDoubleClick), state: &state),
+            .pass
+        )
+        // 拖动过程中越过阈值……
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseDragged(at: 1.05, location: CGPoint(x: 20, y: 0)), settings: settings(.nextDoubleClick), state: &state),
+            .pass
+        )
+        // ……再回到按下位置附近才抬起：仍是复制候选。
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseUp(at: 1.1, location: CGPoint(x: 1, y: 0)), settings: settings(.nextDoubleClick), state: &state),
+            GestureResult.copyCandidate
+        )
+    }
+
+    func testDragWithinThresholdDoesNotProduceCopyCandidate() {
+        var classifier = GestureClassifier(doubleClickInterval: 0.5)
+        var state = InteractionState.idle
+
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseDown(at: 1, location: .zero), settings: settings(.nextDoubleClick), state: &state),
+            .pass
+        )
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseDragged(at: 1.05, location: CGPoint(x: 2, y: 0)), settings: settings(.nextDoubleClick), state: &state),
+            .pass
+        )
+        // 未越过阈值：普通点击，不产生复制候选。
+        XCTAssertEqual(
+            classifier.handle(.primaryMouseUp(at: 1.1, location: CGPoint(x: 2, y: 0)), settings: settings(.nextDoubleClick), state: &state),
+            .pass
+        )
     }
 
     func testClickWithoutDragDoesNotProduceCopyCandidate() {
@@ -174,6 +240,14 @@ final class GestureClassifierTests: XCTestCase {
         XCTAssertFalse(input.modifiers.contains(.shift))
     }
 
+    func testConvertsLeftMouseDraggedEventsToInputEvents() throws {
+        let event = makeMouseEvent(.leftMouseDragged, at: CGPoint(x: 5, y: 6))
+        let input = try XCTUnwrap(CGEventTapInputMonitor.convert(event, type: .leftMouseDragged))
+
+        XCTAssertEqual(input.kind, .mouseDragged)
+        XCTAssertEqual(input.location, CGPoint(x: 5, y: 6))
+    }
+
     func testDoesNotConvertNonMouseEvents() {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: 8, keyDown: true)!
         XCTAssertNil(CGEventTapInputMonitor.convert(event, type: .keyDown))
@@ -226,31 +300,68 @@ final class GestureClassifierTests: XCTestCase {
         XCTAssertTrue(passes)
     }
 
+    func testDraggedEventRoutesThroughHandler() {
+        let monitor = CGEventTapInputMonitor(secureInput: FakeSecureInput(active: false))
+        let event = makeMouseEvent(.leftMouseDragged)
+
+        // 拖动事件也要交给处理器，以便手势判定跟踪拖拽距离。
+        XCTAssertFalse(monitor.shouldPass(cgEvent: event, type: .leftMouseDragged, handler: { _ in .suppress }))
+        XCTAssertTrue(monitor.shouldPass(cgEvent: event, type: .leftMouseDragged, handler: { _ in .pass }))
+    }
+
     func testTapDisabledRestartsOnceAndNotifies() {
         let monitor = CGEventTapInputMonitor(secureInput: FakeSecureInput(active: false))
         var notifications = 0
+        var restartAttempts = 0
         monitor.onTapDisabled = { notifications += 1 }
+        // 注入重启用动作替身：不创建真实全局监听，也能观察“只重启一次”的策略。
+        monitor.reenableTap = { restartAttempts += 1 }
         let event = makeMouseEvent(.leftMouseUp)
 
         XCTAssertTrue(monitor.shouldPass(cgEvent: event, type: .tapDisabledByTimeout))
         XCTAssertEqual(monitor.restartCount, 1)
+        XCTAssertEqual(restartAttempts, 1)
         XCTAssertEqual(notifications, 1)
 
         // 第二次被禁用：只尝试过一次重启，不再重启、不再通知。
         XCTAssertTrue(monitor.shouldPass(cgEvent: event, type: .tapDisabledByTimeout))
         XCTAssertEqual(monitor.restartCount, 1)
+        XCTAssertEqual(restartAttempts, 1)
         XCTAssertEqual(notifications, 1)
     }
 
     func testTapDisabledByUserInputAlsoRestartsOnce() {
         let monitor = CGEventTapInputMonitor(secureInput: FakeSecureInput(active: false))
         var notifications = 0
+        var restartAttempts = 0
         monitor.onTapDisabled = { notifications += 1 }
+        monitor.reenableTap = { restartAttempts += 1 }
         let event = makeMouseEvent(.leftMouseUp)
 
         XCTAssertTrue(monitor.shouldPass(cgEvent: event, type: .tapDisabledByUserInput))
         XCTAssertEqual(monitor.restartCount, 1)
+        XCTAssertEqual(restartAttempts, 1)
         XCTAssertEqual(notifications, 1)
+    }
+
+    // MARK: - 测试替身（FakeInputMonitor）
+
+    func testFakeInputMonitorConformsToGlobalInputMonitoring() throws {
+        let monitor = FakeInputMonitor()
+        var notified = 0
+        monitor.onTapDisabled = { notified += 1 }
+        monitor.onTapDisabled?()
+        XCTAssertEqual(notified, 1)
+
+        var dispositions: [InputDisposition] = []
+        try monitor.start { event in
+            dispositions.append(.suppress)
+            return .suppress
+        }
+        XCTAssertEqual(monitor.startCount, 1)
+
+        monitor.stop()
+        XCTAssertEqual(monitor.stopCount, 1)
     }
 
     // MARK: - 安全输入客户端（MacSecureInputClient）

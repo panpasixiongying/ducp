@@ -48,3 +48,26 @@ final class FakeSecureInput: SecureInputClient {
 
     func isSecureTextElementFocused() -> Bool { focusedElementIsSecureText }
 }
+
+/// Task 6 测试替身：可编程的全局输入监听。完整符合 `GlobalInputMonitoring`，
+/// 含 `onTapDisabled`，供协调器（Task 7）启停与禁用通知测试使用。
+final class FakeInputMonitor: GlobalInputMonitoring {
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    var onTapDisabled: (() -> Void)?
+    private(set) var handler: ((InputEvent) -> InputDisposition)?
+
+    func start(_ handler: @escaping (InputEvent) -> InputDisposition) throws {
+        startCount += 1
+        self.handler = handler
+    }
+
+    func stop() {
+        stopCount += 1
+        handler = nil
+    }
+
+    func dispatch(_ event: InputEvent) -> InputDisposition {
+        handler?(event) ?? .pass
+    }
+}
