@@ -130,6 +130,44 @@ final class FakeEligibility: ActionEligibilityChecking {
     }
 }
 
+/// Task 7 fix round 2 测试替身：按调用顺序返回预置结果的资格检查器。
+///
+/// 用于确定性模拟“协调器判定时合格、控制器发送边界复核时已不合格”的过渡：
+/// 协调器先消费第一个值，控制器后消费下一个值，从而无需依赖异步时序翻转状态。
+final class SequencedEligibility: ActionEligibilityChecking {
+    private var values: [Bool]
+    private let fallback: Bool
+    private(set) var callCount = 0
+
+    init(_ values: [Bool], fallback: Bool = true) {
+        self.values = values
+        self.fallback = fallback
+    }
+
+    var isEligible: Bool {
+        defer { callCount += 1 }
+        guard !values.isEmpty else { return fallback }
+        return values.removeFirst()
+    }
+}
+
+/// Task 7 fix round 2 测试替身：`monitor.start` 必然抛错的输入监听，用于验证
+/// 启动失败时协调器复位状态、持久化关闭并原样重抛错误。
+final class ThrowingInputMonitor: GlobalInputMonitoring {
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    var onTapDisabled: (() -> Void)?
+
+    func start(_ handler: @escaping (InputEvent) -> InputDisposition) throws {
+        startCount += 1
+        throw InputMonitorError.tapCreationFailed
+    }
+
+    func stop() {
+        stopCount += 1
+    }
+}
+
 /// Task 7 fix 测试替身：可编程的协调器平台。
 final class FakeCoordinatorPlatform: CoordinatorPlatform {
     var doubleClickInterval: TimeInterval

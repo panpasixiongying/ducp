@@ -46,6 +46,12 @@ final class DucpCoordinator: ObservableObject {
     /// 当前手势判定器。启用时按用户双击间隔重建；禁用时清空。
     private var classifier: GestureClassifier?
 
+    /// 监听世代标识：每次成功启动 / 停止监听都递增。tap 禁用回调在发出时捕获
+    /// 当前世代，主执行器上复核一致才真正停止监听，避免 stop/重新启用后仍执行的
+    /// 陈旧回调停掉新监听。回调在 tap 事件源所在的主线程上运行，与主执行器的写
+    /// 并发窗口一致，因此对非隔离世代字段的读写不会并发。
+    nonisolated(unsafe) private var monitorGeneration = 0
+
     init(
         permissions: PermissionClient,
         monitor: GlobalInputMonitoring,
@@ -74,9 +80,13 @@ final class DucpCoordinator: ObservableObject {
         )
 
         // 监听被系统禁用（并已自动重启一次）时通知 UI：fail-closed 完全停止监听。
+        // 回调捕获发出时的监听世代，主执行器复核一致才生效，陈旧回调直接 no-op。
         monitor.onTapDisabled = { [weak self] in
+            guard let self else { return }
+            let generation = self.monitorGeneration
             Task { @MainActor in
-                self?.handleTapDisabled()
+                guard generation == self.monitorGeneration else { return }
+                self.handleTapDisabled()
             }
         }
     }
@@ -114,19 +124,40 @@ final class DucpCoordinator: ObservableObject {
         }
         classifier = GestureClassifier(doubleClickInterval: platform.doubleClickInterval)
         interactionState = .idle
-        try monitor.start(makeEventHandler())
+        do {
+            try monitor.start(makeEventHandler())
+        } catch {
+            // 启动失败（如事件 Tap 创建失败）：fail-closed 复位全部状态并持久化关闭，
+            // 然后原样向上抛出，绝不掩蔽错误。
+            stopMonitor()
+            throw error
+        }
+        monitorGeneration += 1
         status = .enabled
         settingsStore.settings.isEnabled = true
     }
 
     /// 停止监听并复位全部运行状态。持久化 `isEnabled` 同时写回 false，
     /// 使菜单栏切换（读取 `settingsStore.settings.isEnabled`）与运行时一致。
+    /// 世代递增使任何排队中的旧 tap 禁用回调失效。
     private func stopMonitor() {
         monitor.stop()
         classifier = nil
         interactionState = .idle
         status = .disabled
         settingsStore.settings.isEnabled = false
+        monitorGeneration += 1
+    }
+
+    /// 控制器在发送边界因资格复核失败而拒绝（返回 `.unavailable`）时：先无键盘事件地
+    /// 结束任何待确认粘贴，再 fail-closed 停止监听（清空判定器与交互状态、状态置
+    /// disabled、持久化 `isEnabled` 写回 false）。
+    private func failClosedStop() {
+        if status == .pendingConfirmation {
+            pasteController.cancelPaste()
+            interactionState.resolveConfirmation(paste: false)
+        }
+        stopMonitor()
     }
 
     /// tap 被系统禁用：fail-closed 完全停止监听并清空状态，与持久化设置一致。
@@ -153,7 +184,12 @@ final class DucpCoordinator: ObservableObject {
             return
         }
         do {
-            _ = try pasteController.confirmPaste()
+            let result = try pasteController.confirmPaste()
+            if result == .unavailable {
+                // 控制器发送边界复核失败：无键盘事件，fail-closed 停止监听。
+                failClosedStop()
+                return
+            }
         } catch {
             // 合成粘贴失败：事件已放行给目标应用，仅结束确认，不重复发送。
         }
@@ -224,15 +260,25 @@ final class DucpCoordinator: ObservableObject {
             Task { [weak self] in
                 guard let self else { return }
                 let result = await self.copyController.copySelection(strategy: strategy)
-                if result == .copied {
+                switch result {
+                case .copied:
                     self.interactionState.recordSuccessfulCopy(at: Date())
+                case .unavailable:
+                    // 控制器发送边界复核失败：fail-closed 停止监听。
+                    self.failClosedStop()
+                case .notCopied:
+                    break
                 }
             }
 
         case .paste:
             // 边界复核：每次生成的粘贴事件前都重新确认资格。
             guard eligibility.isEligible else { return }
-            _ = try? pasteController.requestPaste(action: .immediate)
+            let result = try? pasteController.requestPaste(action: .immediate)
+            if result == .unavailable {
+                // 控制器发送边界复核失败：fail-closed 停止监听。
+                failClosedStop()
+            }
 
         case .showConfirmation:
             guard eligibility.isEligible,

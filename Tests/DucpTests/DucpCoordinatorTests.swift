@@ -327,7 +327,9 @@ final class DucpCoordinatorTests: XCTestCase {
     }
 
     func testCopyBoundaryRechecksEligibilityAfterDispatch() async throws {
-        let eligibility = FakeEligibility(isEligible: true)
+        // 顺序资格检查器：协调器判定时（调用 1）返回 true，复制控制器发送边界复核
+        // （调用 2）返回 false，确定性模拟“判定合格、执行前已不合格”的过渡。
+        let eligibility = SequencedEligibility([true, false])
         let clipboard = FakeClipboard(changeCount: 1, payloadKind: .empty, text: nil)
         let poster = FakeKeyboardPoster()
         let copyController = SelectionCopyController(
@@ -358,18 +360,20 @@ final class DucpCoordinatorTests: XCTestCase {
         )
         try coordinator.setEnabled(true)
 
-        // 触发复制候选：协调器判定时资格成立，把候选交给复制控制器。
+        // 触发复制候选：协调器判定时资格成立，把候选交给复制控制器；
+        // 复制控制器边界复核失败 → .unavailable → 协调器 fail-closed。
         _ = monitor.dispatch(.primaryMouseDown(at: 10, location: .zero))
         _ = monitor.dispatch(.primaryMouseDragged(at: 10.01, location: CGPoint(x: 50, y: 0)))
         let dragEnd = monitor.dispatch(.primaryMouseUp(at: 10.02, location: CGPoint(x: 50, y: 0)))
         XCTAssertEqual(dragEnd, .pass)
 
-        // 异步复制任务执行前资格变为不成立（模拟权限/安全状态变化）。
-        eligibility.isEligible = false
-        await waitUntilSettled(coordinator)
+        await waitUntil { coordinator.status == .disabled }
 
         XCTAssertEqual(poster.copyCount, 0)
         XCTAssertEqual(coordinator.interactionState, .idle)
+        XCTAssertEqual(monitor.stopCount, 1)
+        XCTAssertEqual(coordinator.status, .disabled)
+        XCTAssertFalse(store.settings.isEnabled)
     }
 
     func testNonMainThreadHandlerPassesThrough() throws {
@@ -387,6 +391,145 @@ final class DucpCoordinatorTests: XCTestCase {
         let result = monitor.dispatch(.primaryMouseDown(at: 1, location: .zero))
 
         XCTAssertEqual(result, .pass)
+    }
+
+    // MARK: - Fix Round 2: 控制器拒绝时 fail-close
+
+    func testImmediatePasteBoundaryUnavailableFailCloses() throws {
+        let eligibility = SequencedEligibility([true, false])
+        let poster = FakeKeyboardPoster()
+        let paste = PasteController(poster: poster, eligibility: eligibility)
+        let monitor = FakeInputMonitor()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: FakeCopyController(result: .copied),
+            pasteController: paste,
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            eligibility: eligibility
+        )
+        try coordinator.setEnabled(true)
+        armCopy(coordinator, at: 50)
+
+        // 协调器判定时合格（调用 1 → true），PasteController 发送边界复核不合格
+        // （调用 2 → false）→ .unavailable → 协调器 fail-closed。
+        _ = dispatchDoubleClick(on: monitor, firstAt: 50, secondAt: 50.2)
+
+        XCTAssertEqual(poster.pasteCount, 0)
+        XCTAssertEqual(monitor.stopCount, 1)
+        XCTAssertEqual(coordinator.status, .disabled)
+        XCTAssertFalse(store.settings.isEnabled)
+        XCTAssertEqual(coordinator.interactionState, .idle)
+    }
+
+    func testConfirmPasteBoundaryUnavailableFailCloses() throws {
+        let eligibility = SequencedEligibility([true, true, false])
+        let poster = FakeKeyboardPoster()
+        let paste = PasteController(poster: poster, eligibility: eligibility)
+        let monitor = FakeInputMonitor()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .confirm,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: FakeCopyController(result: .copied),
+            pasteController: paste,
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            eligibility: eligibility
+        )
+        try coordinator.setEnabled(true)
+        armCopy(coordinator, at: 50)
+        _ = dispatchDoubleClick(on: monitor, firstAt: 50, secondAt: 50.2)
+        XCTAssertEqual(coordinator.status, .pendingConfirmation)
+
+        // 协调器级复核（调用 2 → true）通过，但 PasteController 发送边界复核
+        // （调用 3 → false）返回 .unavailable → 无键盘事件并 fail-closed。
+        coordinator.confirmPendingPaste()
+
+        XCTAssertEqual(poster.pasteCount, 0)
+        XCTAssertEqual(monitor.stopCount, 1)
+        XCTAssertEqual(coordinator.status, .disabled)
+        XCTAssertFalse(store.settings.isEnabled)
+        XCTAssertEqual(coordinator.interactionState, .idle)
+    }
+
+    // MARK: - Fix Round 2: 监听世代（陈旧 tap 禁用回调 no-op）
+
+    func testStaleTapDisabledCallbackDoesNotStopReenabledMonitor() async throws {
+        let context = makeContext()
+        XCTAssertEqual(context.monitor.startCount, 1)
+
+        // 排队一个 tap 禁用回调（异步 bounce 尚未执行，捕获的是旧世代）。
+        context.monitor.onTapDisabled?()
+        // 禁用并重新启用：新世代，新监听在运行。
+        try context.coordinator.setEnabled(false)
+        try context.coordinator.setEnabled(true)
+        XCTAssertEqual(context.monitor.startCount, 2)
+
+        // 排队的陈旧回调执行：应 no-op，不停掉新监听。
+        await waitUntilSettled(context)
+
+        XCTAssertEqual(context.monitor.stopCount, 1)  // 只有 setEnabled(false) 那一次
+        XCTAssertEqual(context.coordinator.status, .enabled)
+        XCTAssertTrue(context.store.settings.isEnabled)
+
+        // 新世代下的真实回调仍然生效：证明回调机制本身可用、陈旧判定确实被忽略。
+        context.monitor.onTapDisabled?()
+        await waitUntilSettled(context)
+
+        XCTAssertEqual(context.monitor.stopCount, 2)
+        XCTAssertEqual(context.coordinator.status, .disabled)
+        XCTAssertFalse(context.store.settings.isEnabled)
+    }
+
+    // MARK: - Fix Round 2: monitor.start 失败 fail-close
+
+    func testMonitorStartFailureResetsStateAndPersistsDisabled() throws {
+        let monitor = ThrowingInputMonitor()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: FakeCopyController(result: .copied),
+            pasteController: FakePasteController(),
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5)
+        )
+
+        XCTAssertThrowsError(try coordinator.setEnabled(true)) { error in
+            XCTAssertEqual(error as? InputMonitorError, .tapCreationFailed)
+        }
+        XCTAssertEqual(monitor.startCount, 1)
+        XCTAssertEqual(monitor.stopCount, 1)
+        XCTAssertEqual(coordinator.status, .disabled)
+        XCTAssertFalse(store.settings.isEnabled)
+        XCTAssertEqual(coordinator.interactionState, .idle)
     }
 
     // MARK: - 帮助方法
@@ -444,6 +587,17 @@ final class DucpCoordinatorTests: XCTestCase {
 
     private func armCopy(_ context: Context, at timestamp: TimeInterval = 50) {
         context.coordinator.interactionState.recordSuccessfulCopy(at: Date(timeIntervalSince1970: timestamp))
+    }
+
+    private func armCopy(_ coordinator: DucpCoordinator, at timestamp: TimeInterval = 50) {
+        coordinator.interactionState.recordSuccessfulCopy(at: Date(timeIntervalSince1970: timestamp))
+    }
+
+    /// 等待某条件成立（最多让步 100 次），用于确定性等待异步副作用落定。
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<100 where !condition() {
+            await Task.yield()
+        }
     }
 
     @discardableResult
