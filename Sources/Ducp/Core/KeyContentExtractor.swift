@@ -84,27 +84,52 @@ struct KeyContentExtractor {
 
     private func tableCellMatches(in text: String) -> [Match] {
         let ns = text as NSString
-        let fullRange = NSRange(location: 0, length: ns.length)
         var result: [Match] = []
 
-        for row in Self.tableRowPattern.matches(in: text, range: fullRange) {
-            let rowText = ns.substring(with: row.range)
-            guard !Self.isSeparatorTableRow(rowText) else { continue }
+        // 连续含 `|` 的行构成一个候选行块；只有块内出现 Markdown 分隔行（单元格只由
+        // `-`/`:`/`|` 与空白组成）时才算表格。否则 `|` 只是普通散文或 URL 的一部分，
+        // 不产出单元格。不含 `|` 的行（包括空行）会断开表格块。
+        var block: [NSRange] = []
 
-            let rowNS = rowText as NSString
-            let rowLength = NSRange(location: 0, length: rowNS.length)
-            for cell in Self.tableCellPattern.matches(in: rowText, range: rowLength) {
-                let valueRange = cell.range(at: 1)
-                guard valueRange.location != NSNotFound else { continue }
-                let value = rowNS.substring(with: valueRange)
-                // 用单元格内容自身的偏移作为绝对位置，供排序与代码块过滤使用。
-                let absolute = NSRange(
-                    location: row.range.location + valueRange.location,
-                    length: valueRange.length
-                )
-                result.append(Match(range: absolute, value: value))
+        func flushBlock() {
+            if block.contains(where: { Self.isSeparatorTableRow(ns.substring(with: $0)) }) {
+                for rowRange in block {
+                    let rowText = ns.substring(with: rowRange)
+                    guard !Self.isSeparatorTableRow(rowText) else { continue }
+
+                    let rowNS = rowText as NSString
+                    let rowLength = NSRange(location: 0, length: rowNS.length)
+                    for cell in Self.tableCellPattern.matches(in: rowText, range: rowLength) {
+                        let valueRange = cell.range(at: 1)
+                        guard valueRange.location != NSNotFound else { continue }
+                        let value = rowNS.substring(with: valueRange)
+                        // 用单元格内容自身的偏移作为绝对位置，供排序与代码块过滤使用。
+                        let absolute = NSRange(
+                            location: rowRange.location + valueRange.location,
+                            length: valueRange.length
+                        )
+                        result.append(Match(range: absolute, value: value))
+                    }
+                }
             }
+            block = []
         }
+
+        var index = 0
+        let length = ns.length
+        while index < length {
+            var start = 0, end = 0, contentsEnd = 0
+            ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: index, length: 0))
+            let lineText = ns.substring(with: NSRange(location: start, length: contentsEnd - start))
+            if lineText.contains("|") {
+                block.append(NSRange(location: start, length: contentsEnd - start))
+            } else {
+                flushBlock()
+            }
+            index = end
+        }
+        flushBlock()
+
         return result
     }
 
@@ -147,12 +172,6 @@ struct KeyContentExtractor {
     /// 都视为代码值，避免把代码块里的 URL/列表等再当作独立值提取。
     private static let codeBlockPattern = regex(
         "^[ \\t]{0,3}```[^\\n]*\\n([\\s\\S]*?)(?:^[ \\t]{0,3}```[ \\t]*$|\\z)",
-        options: [.anchorsMatchLines]
-    )
-
-    /// 表格行：任何含管道分隔符的行，无论是否以 `|` 起止。
-    private static let tableRowPattern = regex(
-        "^[^\\n]*\\|[^\\n]*$",
         options: [.anchorsMatchLines]
     )
 

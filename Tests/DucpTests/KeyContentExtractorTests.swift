@@ -170,9 +170,9 @@ final class KeyContentExtractorTests: XCTestCase {
         )
     }
 
-    func testTableRowsWithoutOuterPipesAreExtracted() {
-        // 无外边框管道的 Markdown 表格行也应被识别。
-        let text = longText(appending: "字段 | 值\ntoken | abc-123")
+    func testTableWithoutOuterPipesIsExtracted() {
+        // 无外边框管道但含分隔行的 Markdown 表格也应被识别。
+        let text = longText(appending: "字段 | 值\n--- | ---\ntoken | abc-123")
         XCTAssertEqual(
             KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
             "字段\n值\ntoken\nabc-123"
@@ -190,10 +190,55 @@ final class KeyContentExtractorTests: XCTestCase {
 
     func testMixedPipeStyleTableCellsKeepSourceOrder() {
         // 混合风格（无外边框、无尾管道、无首管道）的表格单元格按来源顺序输出。
-        let text = longText(appending: "a | b | c\nd | e\nf | g |")
+        let text = longText(appending: "a | b | c\n--- | --- | ---\nd | e\nf | g |")
         XCTAssertEqual(
             KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
             "a\nb\nc\nd\ne\nf\ng"
+        )
+    }
+
+    func testPipeRowsWithoutSeparatorAreNotTreatedAsTable() {
+        // 只有表头和数据行、缺少分隔行时，`|` 行只是普通散文，不提取单元格。
+        let text = longText(appending: "字段 | 值\ntoken | abc-123")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            text
+        )
+    }
+
+    func testPipeDelimitedProseIsNotTreatedAsTable() {
+        // 没有分隔行的普通散文即使包含 `A | B` 也不算表格，应原样保留。
+        let text = longText(appending: "这里是一段包含 A | B 的普通散文，不是表格。")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            text
+        )
+    }
+
+    func testUrlContainingPipeIsExtractedAsUrlNotTableCell() {
+        // URL 里的 `|` 不应被当作表格分隔符；URL 仍作为整体被提取。
+        let text = longText(appending: "详见 https://example.com/page?a|b 的说明。")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "https://example.com/page?a|b"
+        )
+    }
+
+    func testColonAlignedSeparatorRowIsRecognized() {
+        // 冒号对齐的分隔行（:--- / ---:）也是合法 Markdown 表格分隔行。
+        let text = longText(appending: "| 字段 | 值 |\n| :--- | ---: |\n| token | abc-123 |")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "字段\n值\ntoken\nabc-123"
+        )
+    }
+
+    func testBlankLineBreaksTableBlock() {
+        // 空行会断开表格块：分隔行之后隔了空行的 `|` 行不算表格数据。
+        let text = longText(appending: "字段 | 值\n--- | ---\n\ntoken | abc-123")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "字段\n值"
         )
     }
 
