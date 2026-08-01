@@ -56,6 +56,8 @@ final class DucpCoordinator: ObservableObject {
     /// 运行时动作许可：监听成功启动后打开、停止/复位前关闭。与生产装配共享给
     /// 复制/粘贴控制器的资格检查器，是控制器发送边界上的最终活动复核。
     private let permit: RuntimeActionPermit
+    /// 鼠标抬起后给来源应用完成选区处理的排序屏障。
+    private let copyDelay: Duration
 
     init(
         permissions: PermissionClient,
@@ -67,7 +69,8 @@ final class DucpCoordinator: ObservableObject {
         sessionSecurity: SessionSecurityClient = MacSessionSecurityClient(),
         platform: CoordinatorPlatform = AppKitCoordinatorPlatform(),
         eligibility: ActionEligibilityChecking? = nil,
-        permit: RuntimeActionPermit? = nil
+        permit: RuntimeActionPermit? = nil,
+        copyDelay: Duration = .milliseconds(150)
     ) {
         self.permissions = permissions
         self.monitor = monitor
@@ -83,6 +86,7 @@ final class DucpCoordinator: ObservableObject {
         // 运行时许可构造，与生产装配（AppDelegate 注入同一实例）保持一致。
         let resolvedPermit = permit ?? RuntimeActionPermit()
         self.permit = resolvedPermit
+        self.copyDelay = copyDelay
         self.eligibility = eligibility ?? ActionEligibilityChecker(
             permissions: permissions,
             secureInput: secureInput,
@@ -171,6 +175,7 @@ final class DucpCoordinator: ObservableObject {
             pasteController.cancelPaste()
             interactionState.resolveConfirmation(paste: false)
         }
+        classifier?.resetTransientHistory()
         stopMonitor()
     }
 
@@ -188,13 +193,7 @@ final class DucpCoordinator: ObservableObject {
     func confirmPendingPaste() {
         guard status == .pendingConfirmation else { return }
         guard eligibility.isEligible else {
-            pasteController.cancelPaste()
-            interactionState.resolveConfirmation(paste: false)
-            if sessionSecurity.isUnsafeSession {
-                stopMonitor()
-            } else {
-                status = .enabled
-            }
+            failClosedStop()
             return
         }
         do {
@@ -208,19 +207,21 @@ final class DucpCoordinator: ObservableObject {
             // 合成粘贴失败：事件已放行给目标应用，仅结束确认，不重复发送。
         }
         interactionState.resolveConfirmation(paste: true)
+        classifier?.resetTransientHistory()
         status = .enabled
     }
 
     /// 用户取消粘贴：不发送任何键盘事件，直接结束确认状态。
     func cancelPendingPaste() {
         guard status == .pendingConfirmation else { return }
+        guard eligibility.isEligible else {
+            failClosedStop()
+            return
+        }
         pasteController.cancelPaste()
         interactionState.resolveConfirmation(paste: false)
-        if sessionSecurity.isUnsafeSession {
-            stopMonitor()
-        } else {
-            status = .enabled
-        }
+        classifier?.resetTransientHistory()
+        status = .enabled
     }
 
     // MARK: - 事件处理
@@ -248,9 +249,14 @@ final class DucpCoordinator: ObservableObject {
             return .pass
         }
 
-        // 安全输入（全局开启或可访问性焦点为安全文本框）：一律放行，不交给控制器。
-        guard !secureInput.isSecureInputActive,
-              !secureInput.isSecureTextElementFocused() else {
+        // 安全输入：一律放行，不交给控制器。焦点查询未知时也放行当前事件，但
+        // 同时停止监听，避免把无法证明安全的焦点当作普通字段继续处理。
+        guard !secureInput.isSecureInputActive else {
+            return .pass
+        }
+        let focusState = secureInput.secureTextFocusState
+        guard focusState == .notSecure else {
+            if focusState == .unknown { stopMonitor() }
             return .pass
         }
 
@@ -270,7 +276,10 @@ final class DucpCoordinator: ObservableObject {
             // 边界复核：资格不成立（权限撤销、安全输入、锁屏、监听未活动）则不交给
             // 复制控制器；控制器发送 Cmd+C 前还会再做一次最终复核。
             let generation = monitorGeneration
-            guard eligibility.isEligible(for: generation) else { return }
+            guard eligibility.isEligible(for: generation) else {
+                failClosedStop()
+                return
+            }
             let strategy = settingsStore.settings.textStrategy
             Task { [weak self] in
                 guard let self else { return }
@@ -278,6 +287,12 @@ final class DucpCoordinator: ObservableObject {
                 // 控制器：即使新监听的运行时许可已重新打开，旧世代任务也不得发出
                 // Cmd+C。任务继承主执行器隔离，与世代写同一串行域。
                 guard generation == self.monitorGeneration else { return }
+                try? await Task.sleep(for: self.copyDelay)
+                guard generation == self.monitorGeneration else { return }
+                guard self.eligibility.isEligible(for: generation) else {
+                    self.failClosedStop()
+                    return
+                }
                 let result: CopyResult
                 if let generationCopyController = self.generationCopyController {
                     result = await generationCopyController.copySelection(
@@ -302,7 +317,10 @@ final class DucpCoordinator: ObservableObject {
 
         case .paste:
             // 边界复核：每次生成的粘贴事件前都重新确认资格。
-            guard eligibility.isEligible else { return }
+            guard eligibility.isEligible else {
+                failClosedStop()
+                return
+            }
             let result = try? pasteController.requestPaste(action: .immediate)
             if result == .unavailable {
                 // 控制器发送边界复核失败：fail-closed 停止监听。
@@ -310,8 +328,11 @@ final class DucpCoordinator: ObservableObject {
             }
 
         case .showConfirmation:
-            guard eligibility.isEligible,
-                  (try? pasteController.requestPaste(action: .confirm)) == .needsConfirmation else { return }
+            guard eligibility.isEligible else {
+                failClosedStop()
+                return
+            }
+            guard (try? pasteController.requestPaste(action: .confirm)) == .needsConfirmation else { return }
             interactionState.beginConfirmation()
             status = .pendingConfirmation
         }

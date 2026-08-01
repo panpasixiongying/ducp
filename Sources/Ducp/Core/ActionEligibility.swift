@@ -84,7 +84,7 @@ final class RuntimeActionPermit: @unchecked Sendable {
 }
 
 /// 生产资格检查器：运行时许可打开（协调器正在监听）且辅助功能 + 输入监控权限全部
-/// 授予、无全局安全输入、焦点元素不是安全文本框、会话不在登录/锁屏状态，才算可执行。
+/// 授予、无全局安全输入、焦点元素明确不是安全文本框、会话不在登录/锁屏状态，才算可执行。
 final class ActionEligibilityChecker: ActionEligibilityChecking {
     private let permissions: PermissionClient
     private let secureInput: SecureInputClient
@@ -124,10 +124,12 @@ final class ActionEligibilityChecker: ActionEligibilityChecking {
     }
 
     private var externalConditionsAreEligible: Bool {
-        permissions.accessibilityGranted
-            && permissions.inputMonitoringGranted
-            && !secureInput.isSecureInputActive
-            && !secureInput.isSecureTextElementFocused()
-            && !sessionSecurity.isUnsafeSession
+        guard permissions.accessibilityGranted,
+              permissions.inputMonitoringGranted,
+              !secureInput.isSecureInputActive else {
+            return false
+        }
+        guard secureInput.secureTextFocusState == .notSecure else { return false }
+        return !sessionSecurity.isUnsafeSession
     }
 }

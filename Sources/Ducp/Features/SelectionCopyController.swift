@@ -61,6 +61,7 @@ final class SelectionCopyController: GenerationBoundSelectionCopying {
     }
 
     private func copySelection(strategy: TextStrategy, expectedGeneration: Int?) async -> CopyResult {
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
 
         // 发送复制前记录 changeCount：只有其推进才说明目标应用真的把选区写入了剪贴板。
         let snapshotChangeCount = clipboard.changeCount
@@ -69,47 +70,73 @@ final class SelectionCopyController: GenerationBoundSelectionCopying {
             let postResult: Void? = try eligibility.executeIfEligible(for: expectedGeneration) {
                 try poster.postCopy()
             }
-            guard postResult != nil else {
-                return .unavailable
-            }
+            guard postResult != nil else { return .unavailable }
         } catch {
             // 无法生成/发送合成事件：本次复制不可用，不触碰剪贴板与交互状态。
             return .unavailable
         }
 
-        guard await changeCountAdvanced(from: snapshotChangeCount) else {
+        let observation = await changeCountAdvanced(
+            from: snapshotChangeCount,
+            expectedGeneration: expectedGeneration
+        )
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        switch observation {
+        case .unavailable:
+            return .unavailable
+        case .unchanged:
             // 来源应用无可复制选区或复制失败：剪贴板不变，不激活下一次双击粘贴。
             return .notCopied
+        case .advanced:
+            break
         }
 
         // 复制成功。仅文字载荷且提取结果不同于原文时才改写文字表示；非文字载荷
         // （文件、图片、PDF、自定义数据）与空载荷都保持原样。
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
         let copyChangeCount = clipboard.changeCount
-        guard clipboard.payloadKind == .textOnly,
-              let original = clipboard.plainText() else {
-            return .copied
-        }
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        let payloadKind = clipboard.payloadKind
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        guard clipboard.changeCount == copyChangeCount else { return .notCopied }
+        guard payloadKind == .textOnly else { return .copied }
+
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        let original = clipboard.plainText()
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        guard clipboard.changeCount == copyChangeCount else { return .notCopied }
+        guard let original else { return .copied }
 
         let resolved = extractor.resolvedText(from: original, strategy: strategy)
-        guard resolved != original,
-              // 改写前 fail-closed 复核：自复制以来剪贴板不得再变。并发写入会推进
-              // changeCount，这里检测到变化就跳过改写、保留新内容（底层
-              // `replaceTextRepresentations` 还会再做一次同等复核）。
-              clipboard.changeCount == copyChangeCount else {
-            return .copied
-        }
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        guard resolved != original else { return .copied }
 
-        clipboard.replaceTextRepresentations(with: resolved)
-        return .copied
+        // 改写前 fail-closed 复核：自复制以来剪贴板不得再变。并发写入会推进
+        // changeCount，这里检测到变化就报告未复制，保留新内容。
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        guard clipboard.changeCount == copyChangeCount else { return .notCopied }
+
+        return clipboard.replaceTextRepresentations(with: resolved) ? .copied : .notCopied
+    }
+
+    private enum ChangeCountObservation {
+        case advanced
+        case unchanged
+        case unavailable
     }
 
     /// 复制后最多观察 500ms（每 25ms 一次）等待剪贴板 `changeCount` 推进。
-    private func changeCountAdvanced(from snapshot: Int) async -> Bool {
-        if clipboard.changeCount != snapshot { return true }
+    private func changeCountAdvanced(
+        from snapshot: Int,
+        expectedGeneration: Int?
+    ) async -> ChangeCountObservation {
+        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+        if clipboard.changeCount != snapshot { return .advanced }
         for _ in 0..<20 {
             try? await Task.sleep(for: .milliseconds(25))
-            if clipboard.changeCount != snapshot { return true }
+            guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
+            if clipboard.changeCount != snapshot { return .advanced }
         }
-        return false
+        return .unchanged
     }
 }

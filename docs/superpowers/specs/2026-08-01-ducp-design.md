@@ -55,7 +55,8 @@
 ### 自动复制
 
 1. `GlobalInputMonitor` 在主鼠标键拖动并抬起后标记一个复制候选。
-2. `SelectionCopyController` 记录当前剪贴板的 `changeCount`，并向焦点应用发送带标记的 `Cmd+C`。
+2. 鼠标抬起后等待 150ms 排序延迟，让来源应用先完成选区处理；随后 `SelectionCopyController`
+   记录当前剪贴板的 `changeCount`，并向焦点应用发送带标记的 `Cmd+C`。
 3. 它最多等待 500ms 观察剪贴板。`changeCount` 未变化即表示没有复制成功；此前的剪贴板和交互状态保持不变。
 4. 复制成功后，如符合条件则应用当前文本策略，然后进入 `copiedAwaitingPaste` 状态。
 

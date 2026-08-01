@@ -40,14 +40,12 @@ final class FakeKeyboardPoster: KeyboardEventPosting {
 /// Task 6 测试替身：可编程的安全输入客户端。
 final class FakeSecureInput: SecureInputClient {
     var isSecureInputActive: Bool
-    var focusedElementIsSecureText: Bool
+    var secureTextFocusState: SecureTextFocusState
 
-    init(active: Bool, focusedElementIsSecureText: Bool = false) {
+    init(active: Bool, focusState: SecureTextFocusState = .notSecure) {
         self.isSecureInputActive = active
-        self.focusedElementIsSecureText = focusedElementIsSecureText
+        self.secureTextFocusState = focusState
     }
-
-    func isSecureTextElementFocused() -> Bool { focusedElementIsSecureText }
 }
 
 /// Task 6 测试替身：可编程的全局输入监听。完整符合 `GlobalInputMonitoring`，

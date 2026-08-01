@@ -1,6 +1,18 @@
 import CoreGraphics
 import Foundation
 
+extension InputModifiers {
+    /// 事件监听适配器负责把系统修饰键映射为核心输入模型。
+    init(cgEventFlags: CGEventFlags) {
+        var result: InputModifiers = []
+        if cgEventFlags.contains(.maskShift) { result.insert(.shift) }
+        if cgEventFlags.contains(.maskControl) { result.insert(.control) }
+        if cgEventFlags.contains(.maskAlternate) { result.insert(.option) }
+        if cgEventFlags.contains(.maskCommand) { result.insert(.command) }
+        self = result
+    }
+}
+
 /// 全局输入监听协议。核心逻辑只通过该协议安装/移除鼠标事件监听，
 /// 不直接接触 `CGEventTap`。
 protocol GlobalInputMonitoring: AnyObject {

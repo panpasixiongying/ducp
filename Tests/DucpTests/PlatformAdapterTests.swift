@@ -227,4 +227,33 @@ final class PlatformAdapterTests: XCTestCase {
         XCTAssertEqual(MacPermissionClient.inputProbeEventMask, expected)
         XCTAssertNotEqual(MacPermissionClient.inputProbeEventMask, 0)
     }
+
+    func testInputModifiersMapsCGEventFlagsInEventMonitorAdapter() {
+        let flags: CGEventFlags = [.maskShift, .maskCommand, .maskAlternate]
+        let modifiers = InputModifiers(cgEventFlags: flags)
+
+        XCTAssertTrue(modifiers.contains(.shift))
+        XCTAssertTrue(modifiers.contains(.command))
+        XCTAssertTrue(modifiers.contains(.option))
+        XCTAssertFalse(modifiers.contains(.control))
+    }
+
+    func testSecureFocusClassificationFailsClosedForTrustAndAXFailures() {
+        XCTAssertEqual(
+            MacSecureInputClient.classifySecureFocus(isProcessTrusted: false, focusedSubrole: nil),
+            .unknown
+        )
+        XCTAssertEqual(
+            MacSecureInputClient.classifySecureFocus(isProcessTrusted: true, focusedSubrole: nil),
+            .unknown
+        )
+        XCTAssertEqual(
+            MacSecureInputClient.classifySecureFocus(isProcessTrusted: true, focusedSubrole: "AXTextField"),
+            .notSecure
+        )
+        XCTAssertEqual(
+            MacSecureInputClient.classifySecureFocus(isProcessTrusted: true, focusedSubrole: "AXSecureTextField"),
+            .secure
+        )
+    }
 }

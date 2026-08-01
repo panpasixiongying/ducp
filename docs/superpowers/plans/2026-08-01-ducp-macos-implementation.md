@@ -18,7 +18,7 @@
 - macOS 安全输入、可识别的密码文本框、登录窗口和锁屏界面必须禁用监听、复制和粘贴。
 - 每个系统 API 必须位于可替换的协议后；核心逻辑不得直接读取 `NSPasteboard` 或 `CGEvent`。
 - 实施工作在 `feature/ducp-macos` 隔离分支中进行；每个已完成任务必须以独立 Git 提交落盘。
-- 当前仅安装 Command Line Tools，未安装完整 Xcode。`swift test` 和 `swift build` 可以验证包源码；构建、签名 `.app` 以及授权手工验收前必须安装完整 Xcode。
+- 开发环境已选中完整 Xcode 26.6。`swift test` 和 `swift build` 可以验证包源码；构建、签名 `.app` 以及授权手工验收仍需按 Task 8 完成。
 
 ---
 
@@ -59,7 +59,7 @@
 - 产出 `PasteTrigger`、`PasteAction`、`TextStrategy`、`DucpSettings` 和 `SettingsStore`，供后续所有控制器读取。
 - `SettingsStore` 必须公开 `var settings: DucpSettings { get set }`。
 
-- [ ] **步骤 1：编写默认值和持久化失败测试**
+- [x] **步骤 1：编写默认值和持久化失败测试**
 
 ```swift
 import XCTest
@@ -92,13 +92,13 @@ final class DucpSettingsTests: XCTestCase {
 }
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter DucpSettingsTests`
 
 预期：失败，提示无法导入 `Ducp` 或找不到 `SettingsStore`。
 
-- [ ] **步骤 3：创建包和最小设置实现**
+- [x] **步骤 3：创建包和最小设置实现**
 
 ```swift
 // Sources/Ducp/Core/DucpSettings.swift
@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 Task 1 不启动事件监听；它只确保最小 SwiftUI 应用、设置模型和测试目标可被编译。
 
-- [ ] **步骤 4：运行设置测试和包构建**
+- [x] **步骤 4：运行设置测试和包构建**
 
 运行：`swift test --filter DucpSettingsTests && swift build`
 
@@ -198,7 +198,7 @@ Task 1 不启动事件监听；它只确保最小 SwiftUI 应用、设置模型�
 - 消费：`PasteTrigger`、`PasteAction`。
 - 产出 `InteractionState`、`PasteRequest` 和 `PasteDecision`，供 `GestureClassifier` 与 `PasteController` 使用。
 
-- [ ] **步骤 1：编写复制超时和确认状态测试**
+- [x] **步骤 1：编写复制超时和确认状态测试**
 
 ```swift
 func testCopyArmsNextDoubleClickForSixtySeconds() {
@@ -226,13 +226,13 @@ func testConfirmationBlocksNewCopyCandidatesUntilResolved() {
 }
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter InteractionStateTests`
 
 预期：失败，提示缺少 `InteractionState`。
 
-- [ ] **步骤 3：实现显式状态和转换**
+- [x] **步骤 3：实现显式状态和转换**
 
 ```swift
 enum PasteDecision: Equatable { case paste, ignore }
@@ -251,7 +251,7 @@ enum InteractionState: Equatable {
 
 `recordSuccessfulCopy` 必须设置 `date + 60` 秒的失效时间。`nextDoubleClick` 只在未过期的 `copiedAwaitingPaste` 状态返回 `.paste`，并立刻回到 `.idle`；`shiftDoubleClick` 始终返回 `.paste`，但 `.awaitingConfirmation` 期间返回 `.ignore`。
 
-- [ ] **步骤 4：运行状态机测试**
+- [x] **步骤 4：运行状态机测试**
 
 运行：`swift test --filter InteractionStateTests`
 
@@ -267,7 +267,7 @@ enum InteractionState: Equatable {
 - 消费：`TextStrategy`。
 - 产出 `KeyContentExtractor.resolvedText(from:strategy:) -> String`，供 `SelectionCopyController` 在确认文本剪贴板后调用。
 
-- [ ] **步骤 1：编写规则矩阵测试**
+- [x] **步骤 1：编写规则矩阵测试**
 
 ```swift
 func testShortSelectionIsPreserved() {
@@ -297,13 +297,13 @@ func testLongUnstructuredTextIsPreserved() {
 
 另加测试覆盖 `entireSelection`、电子邮箱、电话、围栏代码、列表项、表格单元格、多个值去重但保持来源顺序，以及 120 个非空白字符的边界。
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter KeyContentExtractorTests`
 
 预期：失败，提示缺少 `KeyContentExtractor`。
 
-- [ ] **步骤 3：用 Foundation 正则实现确定性提取器**
+- [x] **步骤 3：用 Foundation 正则实现确定性提取器**
 
 ```swift
 struct KeyContentExtractor {
@@ -318,7 +318,7 @@ struct KeyContentExtractor {
 
 使用 `NSRegularExpression`，而不是云服务或语言模型。模式必须只识别规格中的字段标签、URL、邮箱、电话、三反引号代码块、以 `- `、`* ` 或数字加点开头的列表项，以及 Markdown 表格行中的非空单元格。按原字符串位置排序，精确重复值只保留第一次。
 
-- [ ] **步骤 4：运行提取器测试**
+- [x] **步骤 4：运行提取器测试**
 
 运行：`swift test --filter KeyContentExtractorTests`
 
@@ -337,7 +337,7 @@ struct KeyContentExtractor {
 - 产出 `PermissionClient`、`ClipboardClient`、`KeyboardEventPosting` 和可供控制器注入的测试替身。
 - `ClipboardClient` 必须公开 `changeCount`、`payloadKind`、`plainText()` 和 `replaceTextRepresentations(with:)`。
 
-- [ ] **步骤 1：编写剪贴板分类与非文本保护测试**
+- [x] **步骤 1：编写剪贴板分类与非文本保护测试**
 
 ```swift
 func testNonTextPayloadIsNeverRewritten() {
@@ -358,13 +358,13 @@ func testTextOnlyPayloadCanReplaceTextRepresentations() {
 }
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter PasteboardClassificationTests`
 
 预期：失败，提示缺少 `FakeClipboard` 或 `ClipboardPayloadKind`。
 
-- [ ] **步骤 3：定义协议并实现 macOS 适配器**
+- [x] **步骤 3：定义协议并实现 macOS 适配器**
 
 ```swift
 enum ClipboardPayloadKind: Equatable { case empty, textOnly, containsNonText }
@@ -422,7 +422,7 @@ final class FakeKeyboardPoster: KeyboardEventPosting {
 }
 ```
 
-- [ ] **步骤 4：运行平台边界测试**
+- [x] **步骤 4：运行平台边界测试**
 
 运行：`swift test --filter PasteboardClassificationTests`
 
@@ -455,7 +455,7 @@ final class FakeKeyboardPoster: KeyboardEventPosting {
 - 消费：`ClipboardClient`、`KeyboardEventPosting`、`KeyContentExtractor`、`DucpSettings`、`InteractionState`。
 - 产出 `CopyResult`、`PasteResult`、`SelectionCopying`、`Pasting` 和 `requestPaste(action:)`，供协调器通过协议调用。
 
-- [ ] **步骤 1：编写复制成功、复制失败和粘贴测试**
+- [x] **步骤 1：编写复制成功、复制失败和粘贴测试**
 
 ```swift
 func testCopyArmsStateOnlyWhenChangeCountChanges() async {
@@ -500,13 +500,13 @@ func testImmediatePastePostsExactlyOnePasteEvent() throws {
 }
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter SelectionCopyControllerTests && swift test --filter PasteControllerTests`
 
 预期：失败，提示缺少两个控制器。
 
-- [ ] **步骤 3：实现控制器**
+- [x] **步骤 3：实现控制器**
 
 ```swift
 enum CopyResult: Equatable { case copied, notCopied, unavailable }
@@ -535,7 +535,7 @@ final class PasteController: Pasting {
 
 `copySelection` 在发送复制前记录 `changeCount`，调用 `postCopy()` 后轮询最多 500ms，每 25ms 检查一次。计数未变返回 `.notCopied`；计数变化后，仅在 `.textOnly` 且提取结果不同于原文时调用 `replaceTextRepresentations(with:)`。`requestPaste(action: .confirm)` 只返回 `.needsConfirmation`，不发送事件；`confirmPaste()` 才发送一次粘贴。
 
-- [ ] **步骤 4：运行控制器测试**
+- [x] **步骤 4：运行控制器测试**
 
 运行：`swift test --filter SelectionCopyControllerTests && swift test --filter PasteControllerTests`
 
@@ -700,7 +700,7 @@ struct GestureClassifier {
 - 消费：所有 Task 1-6 的类型。
 - 产出 `@MainActor final class DucpCoordinator: ObservableObject`，UI 通过 `@Published private(set) var status: DucpStatus` 读取状态。
 
-- [ ] **步骤 1：编写协调器启停与确认粘贴测试**
+- [x] **步骤 1：编写协调器启停与确认粘贴测试**
 
 ```swift
 @MainActor
@@ -734,13 +734,13 @@ func testMissingPermissionKeepsMonitorStopped() throws {
 }
 ```
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter DucpCoordinatorTests`
 
 预期：失败，提示缺少 `DucpCoordinator`。
 
-- [ ] **步骤 3：实现协调器和菜单栏界面**
+- [x] **步骤 3：实现协调器和菜单栏界面**
 
 ```swift
 @MainActor
@@ -792,7 +792,7 @@ final class FakeInputMonitor: GlobalInputMonitoring {
 
 `MenuBarContentView` 使用切换控件启停 `ducp`，用 `Picker` 绑定三项设置，并在缺失权限时显示“打开系统设置”按钮。`SettingsView` 复用相同的 `DucpSettings` 绑定，不显示剪贴板内容。`DucpApp` 使用 `MenuBarExtra` 提供上述菜单，并将确认模式的紧凑 AppKit 控件定位到当前鼠标屏幕坐标；确认和取消分别调用协调器方法。协调器只有在权限齐全且安全输入未开启时才把 `GestureResult.outcome == .copyCandidate` 交给 `SelectionCopyController`，成功后调用 `InteractionState.recordSuccessfulCopy(at:)`。
 
-- [ ] **步骤 4：运行协调器、全部单元测试和构建**
+- [x] **步骤 4：运行协调器、全部单元测试和构建**
 
 运行：`swift test && swift build`
 
@@ -808,7 +808,7 @@ final class FakeInputMonitor: GlobalInputMonitoring {
 - 消费：Task 1-7 的可执行包。
 - 产出：有明确权限设置和验收结论的开发者说明。
 
-- [ ] **步骤 1：安装并选中完整 Xcode 后验证工具链**
+- [x] **步骤 1：安装并选中完整 Xcode 后验证工具链**
 
 先通过 App Store 或 Apple Developer 下载页安装完整 Xcode。安装完成后运行：`sudo xcode-select -s /Applications/Xcode.app/Contents/Developer && xcodebuild -version`。
 
@@ -820,16 +820,16 @@ final class FakeInputMonitor: GlobalInputMonitoring {
 
 预期：菜单栏显示 `ducp`，权限状态显示为启用，Dock 中不显示应用图标。
 
-- [ ] **步骤 3：执行手工验收矩阵**
+- [ ] **步骤 3：执行手工验收矩阵（待人工 TCC 授权与手工验收）**
 
 在 TextEdit、Safari、Finder 和 Preview 依次执行选中、自动复制、下一次双击粘贴、Shift + 双击粘贴、确认粘贴、完整选区与关键内容策略。分别在密码框、安全输入、权限撤销、60 秒超时和多显示器下重复对应场景。
 
 预期：满足设计规格中的全部验收标准；普通双击在未激活粘贴触发时保持应用原本行为。
 
-- [ ] **步骤 4：记录可复现的结果和运行前提**
+- [x] **步骤 4：记录可复现的结果和自动化验证结果**
 
 在 `README.md` 写明 macOS 14+、完整 Xcode、两项系统权限、从源码运行的命令、已验证应用列表和已知限制：来源应用必须支持标准 `Cmd+C`/`Cmd+V`，安全输入期间功能暂停，Windows 版本尚未实现。
 
 运行：`swift test && swift build -c release`
 
-预期：自动化验证通过；手工矩阵的每一项均有通过、失败原因或被系统权限阻塞的实际记录。
+预期：自动化验证通过；手工矩阵仍待在已授权构建产物上逐项记录通过、失败原因或系统权限阻塞原因。

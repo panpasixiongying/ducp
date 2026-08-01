@@ -14,6 +14,7 @@ private final class ConcurrentWriteFakeClipboard: ClipboardClient {
     var payloadKind: ClipboardPayloadKind
     var text: String?
     private(set) var replacedText: String?
+    private var simulatedWrite = false
 
     init(changeCount: Int, payloadKind: ClipboardPayloadKind, text: String?) {
         self.changeCount = changeCount
@@ -24,8 +25,13 @@ private final class ConcurrentWriteFakeClipboard: ClipboardClient {
     var canReplaceTextRepresentations: Bool { payloadKind == .textOnly }
     func plainText() -> String? {
         // 读取即代表另一个进程在复制之后写入剪贴板（changeCount 推进）。
+        let original = text
         changeCount += 1
-        return text
+        if !simulatedWrite {
+            simulatedWrite = true
+            text = "replacement"
+        }
+        return original
     }
     @discardableResult
     func replaceTextRepresentations(with text: String) -> Bool {
@@ -63,6 +69,46 @@ private final class BlockingCopyPoster: KeyboardEventPosting, @unchecked Sendabl
 
     func releasePost() {
         release.signal()
+    }
+}
+
+private final class ClipboardAccessTrackingFake: ClipboardClient {
+    var changeCountValue: Int
+    var payloadKindValue: ClipboardPayloadKind
+    var textValue: String?
+    private(set) var changeCountReadCount = 0
+    private(set) var payloadKindReadCount = 0
+    private(set) var plainTextReadCount = 0
+    private(set) var replacementCount = 0
+
+    init(changeCount: Int, payloadKind: ClipboardPayloadKind, text: String?) {
+        changeCountValue = changeCount
+        payloadKindValue = payloadKind
+        textValue = text
+    }
+
+    var changeCount: Int {
+        changeCountReadCount += 1
+        return changeCountValue
+    }
+
+    var payloadKind: ClipboardPayloadKind {
+        payloadKindReadCount += 1
+        return payloadKindValue
+    }
+
+    var canReplaceTextRepresentations: Bool { payloadKindValue == .textOnly }
+
+    func plainText() -> String? {
+        plainTextReadCount += 1
+        return textValue
+    }
+
+    @discardableResult
+    func replaceTextRepresentations(with text: String) -> Bool {
+        replacementCount += 1
+        textValue = text
+        return true
     }
 }
 
@@ -178,9 +224,9 @@ final class SelectionCopyControllerTests: XCTestCase {
 
         let result = await controller.copySelection(strategy: .keyContent)
 
-        XCTAssertEqual(result, .copied)
+        XCTAssertEqual(result, .notCopied)
         XCTAssertNil(clipboard.replacedText)
-        XCTAssertEqual(clipboard.plainText(), text)
+        XCTAssertEqual(clipboard.text, "replacement")
     }
 
     // MARK: - 资格边界
@@ -201,6 +247,30 @@ final class SelectionCopyControllerTests: XCTestCase {
         XCTAssertEqual(poster.copyCount, 0)
     }
 
+    func testCopyStopsClipboardAccessWhenEligibilityChangesAfterPosting() async {
+        let eligibility = FakeEligibility()
+        let clipboard = ClipboardAccessTrackingFake(
+            changeCount: 4,
+            payloadKind: .textOnly,
+            text: "Key: ducp"
+        )
+        let poster = FakeKeyboardPoster { eligibility.isEligible = false }
+        let controller = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(clipboard.changeCountReadCount, 1)
+        XCTAssertEqual(clipboard.payloadKindReadCount, 0)
+        XCTAssertEqual(clipboard.plainTextReadCount, 0)
+        XCTAssertEqual(clipboard.replacementCount, 0)
+    }
+
     func testCopyBoundaryHonorsRuntimePermit() async {
         // 生产发送边界包含协调器控制的运行时许可：许可关闭（未监听 / 已停止）时
         // 即使权限与安全状态都满足，控制器也不得发出 Cmd+C。
@@ -216,6 +286,29 @@ final class SelectionCopyControllerTests: XCTestCase {
         let poster = FakeKeyboardPoster()
         let controller = SelectionCopyController(
             clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.copyCount, 0)
+    }
+
+    func testCopyBoundaryFailsClosedForUnknownSecureFocus() async {
+        let permit = RuntimeActionPermit()
+        permit.open(for: 1)
+        let eligibility = ActionEligibilityChecker(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            secureInput: FakeSecureInput(active: false, focusState: .unknown),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            permit: permit
+        )
+        let poster = FakeKeyboardPoster()
+        let controller = SelectionCopyController(
+            clipboard: ClipboardAccessTrackingFake(changeCount: 4, payloadKind: .empty, text: nil),
             poster: poster,
             extractor: .init(),
             eligibility: eligibility

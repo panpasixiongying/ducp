@@ -13,15 +13,6 @@ struct InputModifiers: OptionSet, Equatable {
 
     init(rawValue: Int) { self.rawValue = rawValue }
 
-    /// 从 `CGEventFlags` 映射为纯模型修饰键，供事件适配器使用。
-    init(cgEventFlags: CGEventFlags) {
-        var result: InputModifiers = []
-        if cgEventFlags.contains(.maskShift) { result.insert(.shift) }
-        if cgEventFlags.contains(.maskControl) { result.insert(.control) }
-        if cgEventFlags.contains(.maskAlternate) { result.insert(.option) }
-        if cgEventFlags.contains(.maskCommand) { result.insert(.command) }
-        self = result
-    }
 }
 
 /// 与 `CGEvent` 无关的主键鼠标输入模型。

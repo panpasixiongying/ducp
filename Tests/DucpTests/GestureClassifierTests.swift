@@ -213,18 +213,6 @@ final class GestureClassifierTests: XCTestCase {
         )
     }
 
-    // MARK: - 输入事件模型
-
-    func testInputModifiersMapsCGEventFlags() {
-        let flags: CGEventFlags = [.maskShift, .maskCommand, .maskAlternate]
-        let modifiers = InputModifiers(cgEventFlags: flags)
-
-        XCTAssertTrue(modifiers.contains(.shift))
-        XCTAssertTrue(modifiers.contains(.command))
-        XCTAssertTrue(modifiers.contains(.option))
-        XCTAssertFalse(modifiers.contains(.control))
-    }
-
     // MARK: - 事件监听适配器（CGEventTapInputMonitor）
 
     private func makeMouseEvent(_ type: CGEventType, at point: CGPoint = .zero) -> CGEvent {

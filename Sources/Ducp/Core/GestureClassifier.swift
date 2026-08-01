@@ -69,6 +69,14 @@ struct GestureClassifier {
         self.dragThreshold = dragThreshold
     }
 
+    /// 清除确认期间可能积累的点击、拖动和抑制状态。
+    mutating func resetTransientHistory() {
+        lastClick = nil
+        lastMouseDown = nil
+        maxDragDistance = 0
+        suppressNextMouseUp = false
+    }
+
     mutating func handle(
         _ event: InputEvent,
         settings: DucpSettings,
