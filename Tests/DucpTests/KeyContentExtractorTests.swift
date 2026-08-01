@@ -97,6 +97,51 @@ final class KeyContentExtractorTests: XCTestCase {
         )
     }
 
+    func testFencedCodeWithIndentedClosingFenceIsRecognized() {
+        // 闭合围栏允许至多 3 个前导空格，缩进的闭合围栏仍应闭合代码块。
+        let text = longText(appending: "```\n- https://example.com\n- user@example.com\n   ```")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "- https://example.com\n- user@example.com"
+        )
+    }
+
+    func testFencedCodeContentIsNotReExtractedForNestedPatterns() {
+        // 代码块内的 URL、列表项、邮箱都属于代码值，不能再次被独立提取。
+        let text = longText(appending: "```\nURL: https://example.com/nested\n- 列表项\nuser@example.com\n```")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "URL: https://example.com/nested\n- 列表项\nuser@example.com"
+        )
+    }
+
+    func testFencedCodeIsNotClosedByInlineBackticks() {
+        // 行内反引号不能闭合代码块，块内 URL/列表仍属代码值。
+        let text = longText(appending: "```\nlet url = \"https://example.com\"\n文本里的 ``` 反引号\n- 仍在代码块内\n```")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "let url = \"https://example.com\"\n文本里的 ``` 反引号\n- 仍在代码块内"
+        )
+    }
+
+    func testInlineBackticksDoNotOpenFencedCode() {
+        // 起止围栏都必须锚定在行首；行中反引号不能把后续 URL 吞进代码块。
+        let text = longText(appending: "这里有三反引号 ``` 出现在行中\nURL: https://example.com\n更多 ``` 行")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "https://example.com"
+        )
+    }
+
+    func testUnclosedFenceRunsToEndOfTextAsCode() {
+        // CommonMark：未闭合的围栏把剩余内容都视为代码值，避免嵌套 URL/列表被提取。
+        let text = longText(appending: "```\n- item https://example.com\n    ```\n后文")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "- item https://example.com\n    ```\n后文"
+        )
+    }
+
     // MARK: - 列表项
 
     func testListItemsAreExtractedInSourceOrder() {
@@ -122,6 +167,33 @@ final class KeyContentExtractorTests: XCTestCase {
         XCTAssertEqual(
             KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
             "字段\n值\ntoken\nabc-123\nsecret\nxyz-789"
+        )
+    }
+
+    func testTableRowsWithoutOuterPipesAreExtracted() {
+        // 无外边框管道的 Markdown 表格行也应被识别。
+        let text = longText(appending: "字段 | 值\ntoken | abc-123")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "字段\n值\ntoken\nabc-123"
+        )
+    }
+
+    func testTableLastCellWithoutTrailingPipeIsExtracted() {
+        // 最后一个单元格没有尾部管道时仍应被提取。
+        let text = longText(appending: "| 字段 | 值 |\n| --- | --- |\n| token | abc-123")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "字段\n值\ntoken\nabc-123"
+        )
+    }
+
+    func testMixedPipeStyleTableCellsKeepSourceOrder() {
+        // 混合风格（无外边框、无尾管道、无首管道）的表格单元格按来源顺序输出。
+        let text = longText(appending: "a | b | c\nd | e\nf | g |")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "a\nb\nc\nd\ne\nf\ng"
         )
     }
 

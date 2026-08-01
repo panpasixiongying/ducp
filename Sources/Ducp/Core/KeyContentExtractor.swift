@@ -97,9 +97,10 @@ struct KeyContentExtractor {
                 let valueRange = cell.range(at: 1)
                 guard valueRange.location != NSNotFound else { continue }
                 let value = rowNS.substring(with: valueRange)
+                // 用单元格内容自身的偏移作为绝对位置，供排序与代码块过滤使用。
                 let absolute = NSRange(
-                    location: row.range.location + cell.range.location,
-                    length: cell.range.length
+                    location: row.range.location + valueRange.location,
+                    length: valueRange.length
                 )
                 result.append(Match(range: absolute, value: value))
             }
@@ -140,11 +141,27 @@ struct KeyContentExtractor {
     )
 
     /// 三反引号围栏代码块；捕获块内内容作为值。
-    private static let codeBlockPattern = regex("```[^\\n]*\\n([\\s\\S]*?)\\n```")
+    /// 起止围栏都必须锚定在行首（允许至多 3 个前导空格，与 CommonMark 一致），
+    /// 闭合围栏行只允许有空白后缀。这样行内反引号不会开/闭代码块，缩进的闭合
+    /// 围栏也能正确闭合。若围栏一直未闭合，则按 CommonMark 规则把到文末的内容
+    /// 都视为代码值，避免把代码块里的 URL/列表等再当作独立值提取。
+    private static let codeBlockPattern = regex(
+        "^[ \\t]{0,3}```[^\\n]*\\n([\\s\\S]*?)(?:^[ \\t]{0,3}```[ \\t]*$|\\z)",
+        options: [.anchorsMatchLines]
+    )
 
-    private static let tableRowPattern = regex("^[ \\t]*\\|.*", options: [.anchorsMatchLines])
+    /// 表格行：任何含管道分隔符的行，无论是否以 `|` 起止。
+    private static let tableRowPattern = regex(
+        "^[^\\n]*\\|[^\\n]*$",
+        options: [.anchorsMatchLines]
+    )
 
-    private static let tableCellPattern = regex("\\|\\s*([^|\\n]+?)\\s*(?=\\|)")
+    /// 非空单元格：以行首或管道开头、到管道或行尾结束，剥去前后空白。
+    /// 兼容“无外边框管道”的行，也兼容没有尾部管道的最后一个单元格。
+    private static let tableCellPattern = regex(
+        "(?:^|\\|)[ \\t]*([^|\\n]+?)[ \\t]*(?=\\||$)",
+        options: [.anchorsMatchLines]
+    )
 
     private static func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression {
         // 模式在编译期即固定；失败意味着编程错误。
