@@ -18,7 +18,7 @@ enum KeyboardEventPostingError: Error, Equatable {
 final class CGKeyboardEventPoster: KeyboardEventPosting {
     /// 固定私有标记：`ducp` 的 ASCII 码（0x64 0x75 0x63 0x70）。
     /// 所有合成的 Cmd+C / Cmd+V 按下与抬起事件都写入该值。
-    private static let generatedEventTag: Int64 = 0x64756370
+    static let generatedEventTag: Int64 = 0x64756370
 
     private static let copyKeyCode: CGKeyCode = 8   // kVK_ANSI_C
     private static let pasteKeyCode: CGKeyCode = 9  // kVK_ANSI_V
@@ -43,8 +43,16 @@ final class CGKeyboardEventPoster: KeyboardEventPosting {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown) else {
             throw KeyboardEventPostingError.eventCreationFailed
         }
-        event.flags = .maskCommand
-        event.setIntegerValueField(.eventSourceUserData, value: Self.generatedEventTag)
+        Self.markGenerated(event)
         event.post(tap: .cghidEventTap)
+    }
+
+    /// 给事件打上生成标记：Cmd 修饰键 + 私有 `generatedEventTag`。提取为不发送事件的
+    /// 纯函数，便于测试验证每次合成事件都带标记（实际发送仍需辅助功能权限）。
+    @discardableResult
+    static func markGenerated(_ event: CGEvent) -> CGEvent {
+        event.flags = .maskCommand
+        event.setIntegerValueField(.eventSourceUserData, value: generatedEventTag)
+        return event
     }
 }

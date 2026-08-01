@@ -15,9 +15,13 @@ final class FakeClipboard: ClipboardClient {
 
     var canReplaceTextRepresentations: Bool { payloadKind == .textOnly }
     func plainText() -> String? { text }
-    func replaceTextRepresentations(with text: String) {
+    @discardableResult
+    func replaceTextRepresentations(with text: String) -> Bool {
+        // 与 SystemPasteboardClient 的 fail-closed 语义一致：非文本载荷绝不改写。
+        guard payloadKind == .textOnly else { return false }
         replacedText = text
         self.text = text
+        return true
     }
 }
 

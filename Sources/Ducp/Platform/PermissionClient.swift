@@ -25,24 +25,32 @@ final class MacPermissionClient: PermissionClient {
     }
 
     func openPrivacySettings() {
-        // 先补最可能缺失的辅助功能面板；都已授予时打开输入监控面板。
+        NSWorkspace.shared.open(Self.privacySettingsURL(accessibilityGranted: accessibilityGranted))
+    }
+
+    /// 缺失权限对应隐私面板的 URL。纯函数，便于测试。先补最可能缺失的辅助功能面板；
+    /// 都已授予时打开输入监控面板。
+    static func privacySettingsURL(accessibilityGranted: Bool) -> URL {
         let pane = accessibilityGranted ? "ListenEvent" : "Accessibility"
-        let url = URL(
+        return URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)"
         )!
-        NSWorkspace.shared.open(url)
+    }
+
+    /// 输入监控探测关心的事件掩码：仅 keyDown。纯常量，便于测试。
+    static var inputProbeEventMask: CGEventMask {
+        CGEventMask(1 << CGEventType.keyDown.rawValue)
     }
 
     /// 最小事件监听探测：尝试为会话事件源创建只读键盘事件 Tap。无输入监控权限时
     /// `CGEvent.tapCreate` 返回 nil。探测只在被调用时发生，不持久安装监听，也
     /// 不要求 Tap 进入 RunLoop。
     private static var canCreateInputProbeTap: Bool {
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
-            eventsOfInterest: mask,
+            eventsOfInterest: inputProbeEventMask,
             callback: Self.inputProbeCallback,
             userInfo: nil
         )
