@@ -1,0 +1,153 @@
+import Foundation
+
+/// 对纯文本剪贴板表示应用本地、确定性的关键内容提取规则。
+///
+/// 仅当策略为 `keyContent`、选区为多行且非空白字符超过 120 个时才进入提取路径；
+/// 其余情况（`entireSelection`、单行、短选区）原样返回输入。提取只识别设计规格中
+/// 列出的明确模式——字段标签、URL、电子邮箱、电话号码、围栏代码块、列表项和表格
+/// 单元格——不使用 AI、网络或语义理解，也不改写字数剪贴板以外的表示。
+struct KeyContentExtractor {
+    func resolvedText(from text: String, strategy: TextStrategy) -> String {
+        guard strategy == .keyContent,
+              nonWhitespaceCount(in: text) > 120,
+              !isSingleLine(text) else {
+            return text
+        }
+
+        let matches = explicitMatches(in: text)
+        return matches.isEmpty ? text : matches.joined(separator: "\n")
+    }
+
+    // MARK: - 门限判定
+
+    private func nonWhitespaceCount(in text: String) -> Int {
+        text.reduce(into: 0) { count, character in
+            if !character.isWhitespace { count += 1 }
+        }
+    }
+
+    private func isSingleLine(_ text: String) -> Bool {
+        !text.contains(where: \.isNewline)
+    }
+
+    // MARK: - 显式值提取
+
+    private struct Match {
+        let range: NSRange
+        let value: String
+    }
+
+    private func explicitMatches(in text: String) -> [String] {
+        let codeBlocks = matches(pattern: Self.codeBlockPattern, in: text, valueGroup: 1)
+
+        var found: [Match] = []
+        found.append(contentsOf: matches(pattern: Self.fieldLabelPattern, in: text, valueGroup: 2))
+        found.append(contentsOf: matches(pattern: Self.urlPattern, in: text, valueGroup: 0))
+        found.append(contentsOf: matches(pattern: Self.emailPattern, in: text, valueGroup: 0))
+        found.append(contentsOf: matches(pattern: Self.phonePattern, in: text, valueGroup: 0))
+        found.append(contentsOf: matches(pattern: Self.listItemPattern, in: text, valueGroup: 1))
+        found.append(contentsOf: tableCellMatches(in: text))
+
+        // 代码块内的所有内容都属于代码值本身，不再作为独立匹配。
+        found = found.filter { match in
+            !codeBlocks.contains { block in
+                block.range.location <= match.range.location
+                    && match.range.location + match.range.length
+                        <= block.range.location + block.range.length
+            }
+        }
+
+        // 按来源位置排序；精确重复值只保留第一次。
+        let ordered = (codeBlocks + found).sorted { $0.range.location < $1.range.location }
+
+        var seen = Set<String>()
+        var values: [String] = []
+        for match in ordered {
+            let value = match.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { continue }
+            if seen.insert(value).inserted {
+                values.append(value)
+            }
+        }
+        return values
+    }
+
+    private func matches(pattern: NSRegularExpression, in text: String, valueGroup: Int) -> [Match] {
+        let ns = text as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        return pattern.matches(in: text, range: fullRange).compactMap { match in
+            let valueRange = match.range(at: valueGroup)
+            guard valueRange.location != NSNotFound else { return nil }
+            return Match(range: match.range, value: ns.substring(with: valueRange))
+        }
+    }
+
+    private func tableCellMatches(in text: String) -> [Match] {
+        let ns = text as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        var result: [Match] = []
+
+        for row in Self.tableRowPattern.matches(in: text, range: fullRange) {
+            let rowText = ns.substring(with: row.range)
+            guard !Self.isSeparatorTableRow(rowText) else { continue }
+
+            let rowNS = rowText as NSString
+            let rowLength = NSRange(location: 0, length: rowNS.length)
+            for cell in Self.tableCellPattern.matches(in: rowText, range: rowLength) {
+                let valueRange = cell.range(at: 1)
+                guard valueRange.location != NSNotFound else { continue }
+                let value = rowNS.substring(with: valueRange)
+                let absolute = NSRange(
+                    location: row.range.location + cell.range.location,
+                    length: cell.range.length
+                )
+                result.append(Match(range: absolute, value: value))
+            }
+        }
+        return result
+    }
+
+    /// Markdown 分隔行只由 `|`、`-`、`:` 和空白组成，不产出单元格值。
+    private static func isSeparatorTableRow(_ rowText: String) -> Bool {
+        var inner = rowText.trimmingCharacters(in: .whitespaces)
+        if inner.hasPrefix("|") { inner.removeFirst() }
+        if inner.hasSuffix("|") { inner.removeLast() }
+        return !inner.isEmpty && inner.allSatisfy { character in
+            character.isWhitespace || character == "|" || character == "-" || character == ":"
+        }
+    }
+
+    // MARK: - 正则模式
+
+    /// 规格中的字段标签（`Key`/`关键词`/`URL`/`链接`）及其冒号后的值。
+    private static let fieldLabelPattern = regex(
+        "^[ \\t]*(Key|URL|关键词|链接)[ \\t]*[:：][ \\t]*(.+)$",
+        options: [.anchorsMatchLines, .caseInsensitive]
+    )
+
+    private static let urlPattern = regex("https?://[^\\s]+")
+
+    private static let emailPattern = regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+
+    private static let phonePattern = regex(
+        "(?:\\+?\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,5}\\)[\\s.-]?)?\\d{3,4}[\\s.-]\\d{3,4}(?:[\\s.-]\\d{3,4})?"
+    )
+
+    /// 以 `- `、`* ` 或数字加点（如 `1. `）开头的列表项。
+    private static let listItemPattern = regex(
+        "^[ \\t]*(?:-|\\*|\\d+\\.)[ \\t]+(.+)$",
+        options: [.anchorsMatchLines]
+    )
+
+    /// 三反引号围栏代码块；捕获块内内容作为值。
+    private static let codeBlockPattern = regex("```[^\\n]*\\n([\\s\\S]*?)\\n```")
+
+    private static let tableRowPattern = regex("^[ \\t]*\\|.*", options: [.anchorsMatchLines])
+
+    private static let tableCellPattern = regex("\\|\\s*([^|\\n]+?)\\s*(?=\\|)")
+
+    private static func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression {
+        // 模式在编译期即固定；失败意味着编程错误。
+        try! NSRegularExpression(pattern: pattern, options: options)
+    }
+}
