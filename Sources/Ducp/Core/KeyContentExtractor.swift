@@ -86,51 +86,71 @@ struct KeyContentExtractor {
         let ns = text as NSString
         var result: [Match] = []
 
-        // 连续含 `|` 的行构成一个候选行块；只有块内出现 Markdown 分隔行（单元格只由
-        // `-`/`:`/`|` 与空白组成）时才算表格。否则 `|` 只是普通散文或 URL 的一部分，
-        // 不产出单元格。不含 `|` 的行（包括空行）会断开表格块。
-        var block: [NSRange] = []
-
-        func flushBlock() {
-            if block.contains(where: { Self.isSeparatorTableRow(ns.substring(with: $0)) }) {
-                for rowRange in block {
-                    let rowText = ns.substring(with: rowRange)
-                    guard !Self.isSeparatorTableRow(rowText) else { continue }
-
-                    let rowNS = rowText as NSString
-                    let rowLength = NSRange(location: 0, length: rowNS.length)
-                    for cell in Self.tableCellPattern.matches(in: rowText, range: rowLength) {
-                        let valueRange = cell.range(at: 1)
-                        guard valueRange.location != NSNotFound else { continue }
-                        let value = rowNS.substring(with: valueRange)
-                        // 用单元格内容自身的偏移作为绝对位置，供排序与代码块过滤使用。
-                        let absolute = NSRange(
-                            location: rowRange.location + valueRange.location,
-                            length: valueRange.length
-                        )
-                        result.append(Match(range: absolute, value: value))
-                    }
-                }
-            }
-            block = []
-        }
-
+        // 只有“逻辑上属于 Markdown 表格”的行才产出单元格：以分隔行为锚点，表头是
+        // 紧邻其上的一行，数据行是从其下开始连续且列数与分隔行一致的相邻行。同一
+        // 候选块里分隔行之前（表头之上）的其它含 `|` 行（散文、带管道的 URL）即使
+        // 连续也不算表格单元格。不含 `|` 的行（包括空行）会中断数据行。
+        var lines: [(range: NSRange, text: String)] = []
         var index = 0
         let length = ns.length
         while index < length {
             var start = 0, end = 0, contentsEnd = 0
             ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: index, length: 0))
-            let lineText = ns.substring(with: NSRange(location: start, length: contentsEnd - start))
-            if lineText.contains("|") {
-                block.append(NSRange(location: start, length: contentsEnd - start))
-            } else {
-                flushBlock()
-            }
+            let lineRange = NSRange(location: start, length: contentsEnd - start)
+            lines.append((range: lineRange, text: ns.substring(with: lineRange)))
             index = end
         }
-        flushBlock()
+
+        for (i, line) in lines.enumerated() where Self.isSeparatorTableRow(line.text) {
+            let columnCount = Self.cellCount(in: line.text)
+            guard i > 0, columnCount > 0 else { continue }
+
+            // 表头：紧邻分隔行上方的含 `|` 行，非分隔行，且列数与分隔行一致。
+            let header = lines[i - 1]
+            guard Self.isTableRow(header.text, columnCount: columnCount) else { continue }
+
+            appendCells(of: header.text, base: header.range, to: &result)
+
+            // 数据行：从分隔行下方开始，连续、含 `|`、非分隔行、列数一致的相邻行。
+            var j = i + 1
+            while j < lines.count && Self.isTableRow(lines[j].text, columnCount: columnCount) {
+                appendCells(of: lines[j].text, base: lines[j].range, to: &result)
+                j += 1
+            }
+        }
 
         return result
+    }
+
+    /// 某行是否为表格行：含 `|`、非分隔行，且列数与分隔行一致。
+    private static func isTableRow(_ rowText: String, columnCount: Int) -> Bool {
+        guard rowText.contains("|"), !isSeparatorTableRow(rowText) else { return false }
+        return cellCount(in: rowText) == columnCount
+    }
+
+    /// 该行按表格单元格模式可切出的非空单元格数。
+    private static func cellCount(in rowText: String) -> Int {
+        let rowNS = rowText as NSString
+        let rowLength = NSRange(location: 0, length: rowNS.length)
+        return tableCellPattern.matches(in: rowText, range: rowLength)
+            .filter { $0.range(at: 1).location != NSNotFound }
+            .count
+    }
+
+    /// 把一行的非空单元格追加到结果，偏移换算为整段文本中的绝对位置。
+    private func appendCells(of rowText: String, base: NSRange, to result: inout [Match]) {
+        let rowNS = rowText as NSString
+        let rowLength = NSRange(location: 0, length: rowNS.length)
+        for cell in Self.tableCellPattern.matches(in: rowText, range: rowLength) {
+            let valueRange = cell.range(at: 1)
+            guard valueRange.location != NSNotFound else { continue }
+            let value = rowNS.substring(with: valueRange)
+            let absolute = NSRange(
+                location: base.location + valueRange.location,
+                length: valueRange.length
+            )
+            result.append(Match(range: absolute, value: value))
+        }
     }
 
     /// Markdown 分隔行只由 `|`、`-`、`:` 和空白组成，不产出单元格值。

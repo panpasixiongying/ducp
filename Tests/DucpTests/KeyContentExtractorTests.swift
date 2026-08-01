@@ -189,11 +189,12 @@ final class KeyContentExtractorTests: XCTestCase {
     }
 
     func testMixedPipeStyleTableCellsKeepSourceOrder() {
-        // 混合风格（无外边框、无尾管道、无首管道）的表格单元格按来源顺序输出。
-        let text = longText(appending: "a | b | c\n--- | --- | ---\nd | e\nf | g |")
+        // 混合风格（无外边框、无尾管道、无首管道）的表格单元格，只要列数与分隔行
+        // 一致，就按来源顺序输出。
+        let text = longText(appending: "a | b | c\n--- | --- | ---\nd | e | f\ng | h | i")
         XCTAssertEqual(
             KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
-            "a\nb\nc\nd\ne\nf\ng"
+            "a\nb\nc\nd\ne\nf\ng\nh\ni"
         )
     }
 
@@ -239,6 +240,49 @@ final class KeyContentExtractorTests: XCTestCase {
         XCTAssertEqual(
             KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
             "字段\n值"
+        )
+    }
+
+    func testTableDataRowsWithMismatchedColumnCountAreExcluded() {
+        // 数据行列数与分隔行不一致时不属于该表格，不产出单元格，并中断数据行。
+        let text = longText(appending: "字段 | 值\n--- | ---\ntoken | abc-123\na | b | c")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "字段\n值\ntoken\nabc-123"
+        )
+    }
+
+    func testPipeProseBeforeTableIsNotExtractedAsCells() {
+        // 回归：紧邻表头的含 `|` 散文行即使与表格行连续，也不是表格单元格。
+        let text = longText(appending: "A | B\n字段 | 值\n--- | ---\ntoken | abc-123")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "字段\n值\ntoken\nabc-123"
+        )
+    }
+
+    func testPipeUrlBeforeTableIsNotSplitIntoCells() {
+        // 回归：紧邻表头的含 `|` URL 行只作为 URL 提取，不被拆成表格单元格。
+        let text = longText(appending: "https://example.com/page?a|b\n字段 | 值\n--- | ---\ntoken | abc-123")
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "https://example.com/page?a|b\n字段\n值\ntoken\nabc-123"
+        )
+    }
+
+    func testMixedBlockWithProseAndPipeUrlBeforeTableKeepsOnlyGenuineCells() {
+        // 回归（P2）：表格前紧邻的散文 `A | B` 与含 `|` 的 URL 即使在同一连续候选
+        // 块里，也不被拆成表格单元格；只有真正的表格单元格（及 URL 本身）被提取。
+        let text = longText(appending: """
+        A | B
+        https://example.com/page?a|b
+        字段 | 值
+        --- | ---
+        token | abc-123
+        """)
+        XCTAssertEqual(
+            KeyContentExtractor().resolvedText(from: text, strategy: .keyContent),
+            "https://example.com/page?a|b\n字段\n值\ntoken\nabc-123"
         )
     }
 
