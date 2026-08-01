@@ -554,7 +554,7 @@ final class PasteController: Pasting {
 - 消费：`DucpSettings`、`InteractionState`、`PasteDecision`。
 - 产出 `InputDisposition`、`GestureOutcome` 和 `GestureResult`，供 `DucpCoordinator` 决定复制、显示确认或发送粘贴。
 
-- [ ] **步骤 1：编写双击和拦截测试**
+- [x] **步骤 1：编写双击和拦截测试**
 
 ```swift
 func testNextDoubleClickSwallowsOnlySecondClickWhenCopyIsArmed() {
@@ -582,13 +582,13 @@ func testShiftDoubleClickRequiresShiftModifier() {
 
 另加测试覆盖带 `Shift` 的双击、60 秒过期、合成事件标签、拖动结束的复制候选和确认期间暂停复制候选。
 
-- [ ] **步骤 2：运行测试并确认失败**
+- [x] **步骤 2：运行测试并确认失败**
 
 运行：`swift test --filter GestureClassifierTests`
 
 预期：失败，提示缺少 `GestureClassifier`。
 
-- [ ] **步骤 3：实现纯手势判定和 macOS 事件适配器**
+- [x] **步骤 3：实现纯手势判定和 macOS 事件适配器**
 
 ```swift
 enum InputDisposition: Equatable { case pass, suppress }
@@ -617,11 +617,42 @@ struct GestureClassifier {
 
 `CGEventTapInputMonitor` 在 `.cgSessionEventTap` 安装监听，检查事件的私有标记，转换普通鼠标事件为 `InputEvent`，并根据协调器返回的 `GestureResult.disposition` 原样放行或吞掉事件。协调器使用同一结果的 `outcome` 调用复制、确认或粘贴控制器。监听被系统禁用时，只重启一次并通知协调器。`MacSecureInputClient` 调用 `IsSecureEventInputEnabled()`；触发复制候选前，还查询可访问性焦点元素是否为安全文本框。安全状态下事件必须放行，且不得交给控制器。
 
-- [ ] **步骤 4：运行手势判定测试**
+- [x] **步骤 4：运行手势判定测试**
 
 运行：`swift test --filter GestureClassifierTests`
 
 预期：通过；普通双击不被吞掉，只有符合所选模式的第二次点击被抑制。
+
+### Task 6 报告
+
+- **严格 TDD**：先写 `GestureClassifierTests.swift`（20 个测试），运行确认因缺少
+  `GestureClassifier` / `InputEvent` 等类型而编译失败（RED）；随后实现核心与平台
+  适配器，`swift test --filter GestureClassifierTests` 全绿（GREEN）。
+- **交付文件**：`Sources/Ducp/Core/InputEvent.swift`（纯输入模型 + `InputModifiers`
+  OptionSet，与 `CGEvent` 解耦）、`Sources/Ducp/Core/GestureClassifier.swift`
+  （`InputDisposition` / `GestureOutcome` / `GestureResult` + 纯手势判定）、
+  `Sources/Ducp/Platform/GlobalInputMonitor.swift`（`GlobalInputMonitoring` 协议 +
+  `CGEventTapInputMonitor`）、`Sources/Ducp/Platform/SecureInputClient.swift`
+  （`SecureInputClient` 协议 + `MacSecureInputClient`），并在 `TestDoubles.swift`
+  增加 `FakeSecureInput` 替身。
+- **用户双击间隔**：`GestureClassifier` 不硬编码窗口，`doubleClickInterval` 由调用方
+  注入（协调器将传入 `NSEvent.doubleClickInterval`），测试用显式值覆盖。
+- **只抑制合格第二次点击**：只有第二次点击在间隔与距离内、且状态机返回 `.paste`
+  时才返回 `.suppressAndPaste` / `.suppressAndShowConfirmation`；普通双击、Shift
+  未按住、复制候选过期、确认等待期间一律 `.pass`。
+- **合成事件标签**：`CGEventTapInputMonitor` 检查 `eventSourceUserData ==
+  generatedEventTag`，带标记事件一律放行且不调用控制器处理器。
+- **拖动复制候选**：主键按下后移动超过拖拽阈值才抬起 → `.copyCandidate`；确认等待
+  期间暂停。
+- **安全输入**：`MacSecureInputClient` 用 `IsSecureEventInputEnabled()` 判定全局安全
+  输入（来自 Carbon.HIToolbox），AX 焦点元素按 `kAXSecureTextFieldSubrole` 子角色
+  判定安全文本框；监听在安全输入开启时放行且不交给控制器。
+- **监听禁用重启一次**：`tapDisabledByTimeout` / `tapDisabledByUserInput` 时只
+  `CGEvent.tapEnable` 重启一次并通过 `onTapDisabled` 通知协调器，重复禁用不再重启。
+- **全量回归**：`swift test` 108 个测试全部通过（此前 88 个 + 新增 20 个），
+  `swift build` 成功。
+- **范围说明**：未创建 `DucpCoordinator` 或任何 UI；`GlobalInputMonitoring` 协议
+  按 brief 步骤 3 增加 `onTapDisabled` 属性以便协调器（Task 7）接收禁用通知。
 
 ## Task 7: 装配协调器和 SwiftUI 菜单栏界面
 
