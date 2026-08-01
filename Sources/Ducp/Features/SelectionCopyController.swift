@@ -65,12 +65,13 @@ final class SelectionCopyController: GenerationBoundSelectionCopying {
         // 发送复制前记录 changeCount：只有其推进才说明目标应用真的把选区写入了剪贴板。
         let snapshotChangeCount = clipboard.changeCount
 
-        // 最终资格复核：紧邻合成 Cmd+C 发送，且生产世代路径必须仍属于触发候选的
-        // 监听世代。若协调器已停止并重新启用，旧世代许可即使新世代已打开也会失败。
-        guard eligibility.isEligible(for: expectedGeneration) else { return .unavailable }
-
         do {
-            try poster.postCopy()
+            let postResult: Void? = try eligibility.executeIfEligible(for: expectedGeneration) {
+                try poster.postCopy()
+            }
+            guard postResult != nil else {
+                return .unavailable
+            }
         } catch {
             // 无法生成/发送合成事件：本次复制不可用，不触碰剪贴板与交互状态。
             return .unavailable

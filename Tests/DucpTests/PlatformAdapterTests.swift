@@ -10,6 +10,76 @@ final class PlatformAdapterTests: XCTestCase {
         NSPasteboard(name: NSPasteboard.Name(rawValue: "com.ducp.test.\(UUID().uuidString)"))
     }
 
+    private func runningApplication(
+        isTerminated: Bool = false,
+        processIdentifier: Int32 = 42,
+        activationPolicy: ForegroundApplicationActivationPolicy = .regular,
+        bundleIdentifier: String? = "com.example.Editor"
+    ) -> RunningApplicationSnapshot {
+        RunningApplicationSnapshot(
+            isTerminated: isTerminated,
+            processIdentifier: processIdentifier,
+            activationPolicy: activationPolicy,
+            bundleIdentifier: bundleIdentifier
+        )
+    }
+
+    // MARK: - 前台应用安全分类
+
+    func testForegroundApplicationMapperAcceptsLiveRegularApplication() {
+        XCTAssertEqual(
+            ForegroundApplicationState.map(runningApplication()),
+            .verifiedUserApplication
+        )
+    }
+
+    func testForegroundApplicationMapperRejectsAccessoryAndProhibitedApplications() {
+        for policy in [ForegroundApplicationActivationPolicy.accessory, .prohibited] {
+            XCTAssertEqual(
+                ForegroundApplicationState.map(runningApplication(activationPolicy: policy)),
+                .unavailable,
+                "Unexpected state for activation policy: \(policy)"
+            )
+        }
+    }
+
+    func testForegroundApplicationMapperRejectsTerminatedApplications() {
+        XCTAssertEqual(
+            ForegroundApplicationState.map(runningApplication(isTerminated: true)),
+            .unavailable
+        )
+    }
+
+    func testForegroundApplicationMapperRejectsNonpositiveProcessIdentifiers() {
+        for processIdentifier in [Int32(0), Int32(-1)] {
+            XCTAssertEqual(
+                ForegroundApplicationState.map(runningApplication(processIdentifier: processIdentifier)),
+                .unavailable,
+                "Unexpected state for process identifier: \(processIdentifier)"
+            )
+        }
+    }
+
+    func testForegroundApplicationMapperRejectsNilAndEmptyBundleIdentifiers() {
+        let bundleIdentifiers: [String?] = [nil, ""]
+        for bundleIdentifier in bundleIdentifiers {
+            XCTAssertEqual(
+                ForegroundApplicationState.map(runningApplication(bundleIdentifier: bundleIdentifier)),
+                .unavailable,
+                "Unexpected state for bundle identifier: \(String(describing: bundleIdentifier))"
+            )
+        }
+    }
+
+    func testForegroundApplicationMapperClassifiesLoginWindow() {
+        XCTAssertEqual(
+            ForegroundApplicationState.map(
+                runningApplication(bundleIdentifier: "com.apple.loginwindow")
+            ),
+            .loginWindow
+        )
+    }
+
     // MARK: - 剪贴板改写（SystemPasteboardClient）
 
     func testSystemPasteboardClientRewritesTextOnlyPasteboard() {

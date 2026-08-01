@@ -1,11 +1,41 @@
 import AppKit
 import Foundation
 
+enum ForegroundApplicationActivationPolicy: Equatable, Sendable {
+    case regular
+    case accessory
+    case prohibited
+    case unknown
+}
+
+struct RunningApplicationSnapshot: Equatable, Sendable {
+    let isTerminated: Bool
+    let processIdentifier: Int32
+    let activationPolicy: ForegroundApplicationActivationPolicy
+    let bundleIdentifier: String?
+}
+
 /// 平台验证的前台应用状态。原始 bundle identifier 不进入核心会话分类逻辑。
 enum ForegroundApplicationState: Equatable, Sendable {
     case verifiedUserApplication
     case loginWindow
     case unavailable
+
+    static func map(_ application: RunningApplicationSnapshot) -> Self {
+        guard let bundleIdentifier = application.bundleIdentifier,
+              !bundleIdentifier.isEmpty else {
+            return .unavailable
+        }
+        if bundleIdentifier == "com.apple.loginwindow" {
+            return .loginWindow
+        }
+        guard !application.isTerminated,
+              application.processIdentifier > 0,
+              application.activationPolicy == .regular else {
+            return .unavailable
+        }
+        return .verifiedUserApplication
+    }
 }
 
 /// 协调器依赖的实时平台值。核心协调器不直接读取 `NSEvent` / `Thread` /
@@ -26,13 +56,29 @@ final class AppKitCoordinatorPlatform: CoordinatorPlatform {
     var doubleClickInterval: TimeInterval { NSEvent.doubleClickInterval }
     var isMainThread: Bool { Thread.isMainThread }
     var foregroundApplicationState: ForegroundApplicationState {
-        guard let bundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
+        guard let application = NSWorkspace.shared.frontmostApplication else {
             return .unavailable
         }
-        if bundleIdentifier == "com.apple.loginwindow" {
-            return .loginWindow
+        return .map(RunningApplicationSnapshot(
+            isTerminated: application.isTerminated,
+            processIdentifier: application.processIdentifier,
+            activationPolicy: Self.activationPolicy(for: application.activationPolicy),
+            bundleIdentifier: application.bundleIdentifier
+        ))
+    }
+
+    private static func activationPolicy(
+        for policy: NSApplication.ActivationPolicy
+    ) -> ForegroundApplicationActivationPolicy {
+        switch policy {
+        case .regular:
+            return .regular
+        case .accessory:
+            return .accessory
+        case .prohibited:
+            return .prohibited
+        @unknown default:
+            return .unknown
         }
-        guard !bundleIdentifier.isEmpty else { return .unavailable }
-        return .verifiedUserApplication
     }
 }

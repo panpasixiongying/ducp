@@ -10,12 +10,26 @@ protocol ActionEligibilityChecking {
     var isEligible: Bool { get }
     /// 当前是否允许生成复制/粘贴键盘事件；传入世代时还必须匹配当前运行时许可。
     func isEligible(for expectedGeneration: Int?) -> Bool
+    /// 在最终资格与生成世代边界内执行一次键盘动作。生产实现会把资格检查与动作
+    /// 放在同一运行时许可锁内，避免停止 / 重新启用插入动作间隙。
+    func executeIfEligible<T>(
+        for expectedGeneration: Int?,
+        action: () throws -> T
+    ) rethrows -> T?
 }
 
 extension ActionEligibilityChecking {
     /// 旧的测试替身与非世代调用保持既有行为；生产检查器覆盖该方法以验证世代。
     func isEligible(for expectedGeneration: Int?) -> Bool {
         isEligible
+    }
+
+    func executeIfEligible<T>(
+        for expectedGeneration: Int?,
+        action: () throws -> T
+    ) rethrows -> T? {
+        guard isEligible(for: expectedGeneration) else { return nil }
+        return try action()
     }
 }
 
@@ -50,6 +64,23 @@ final class RuntimeActionPermit: @unchecked Sendable {
         guard let activeGeneration else { return false }
         return expectedGeneration.map { $0 == activeGeneration } ?? true
     }
+
+    /// 在验证世代、动态资格并执行键盘动作期间保持许可锁，令生命周期变更只能在线性化
+    /// 到动作之前或动作完成之后。
+    func executeIfOpen<T>(
+        for expectedGeneration: Int?,
+        isEligible: () -> Bool,
+        action: () throws -> T
+    ) rethrows -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let activeGeneration,
+              expectedGeneration.map({ $0 == activeGeneration }) ?? true,
+              isEligible() else {
+            return nil
+        }
+        return try action()
+    }
 }
 
 /// 生产资格检查器：运行时许可打开（协调器正在监听）且辅助功能 + 输入监控权限全部
@@ -78,7 +109,22 @@ final class ActionEligibilityChecker: ActionEligibilityChecking {
 
     func isEligible(for expectedGeneration: Int?) -> Bool {
         return permit.isOpen(for: expectedGeneration)
-            && permissions.accessibilityGranted
+            && externalConditionsAreEligible
+    }
+
+    func executeIfEligible<T>(
+        for expectedGeneration: Int?,
+        action: () throws -> T
+    ) rethrows -> T? {
+        try permit.executeIfOpen(
+            for: expectedGeneration,
+            isEligible: { self.externalConditionsAreEligible },
+            action: action
+        )
+    }
+
+    private var externalConditionsAreEligible: Bool {
+        permissions.accessibilityGranted
             && permissions.inputMonitoringGranted
             && !secureInput.isSecureInputActive
             && !secureInput.isSecureTextElementFocused()

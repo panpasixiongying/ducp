@@ -50,6 +50,13 @@ final class PasteControllerTests: XCTestCase {
         XCTAssertThrowsError(try controller.requestPaste(action: .immediate))
     }
 
+    func testConfirmPastePreservesKeyboardEventErrorThroughEligibilityBoundary() {
+        let controller = PasteController(poster: FailingKeyboardPoster(), eligibility: FakeEligibility())
+
+        _ = try? controller.requestPaste(action: .confirm)
+        XCTAssertThrowsError(try controller.confirmPaste())
+    }
+
     // MARK: - 资格边界
 
     func testImmediatePasteBlockedWhenIneligible() throws {

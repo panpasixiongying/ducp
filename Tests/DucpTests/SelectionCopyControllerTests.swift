@@ -36,6 +36,65 @@ private final class ConcurrentWriteFakeClipboard: ClipboardClient {
     }
 }
 
+private final class BlockingCopyPoster: KeyboardEventPosting, @unchecked Sendable {
+    private let started = LockedFlag()
+    private let release = DispatchSemaphore(value: 0)
+    private let onCopyStart: () -> Void
+    private(set) var copyCount = 0
+
+    init(onCopyStart: @escaping () -> Void = {}) {
+        self.onCopyStart = onCopyStart
+    }
+
+    func postCopy() throws {
+        copyCount += 1
+        onCopyStart()
+        started.set()
+        release.wait()
+    }
+
+    func postPaste() throws {}
+
+    func waitUntilStarted() async {
+        while !started.isSet {
+            await Task.yield()
+        }
+    }
+
+    func releasePost() {
+        release.signal()
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+}
+
+private final class SendableCopyOperation: @unchecked Sendable {
+    private let controller: SelectionCopyController
+
+    init(controller: SelectionCopyController) {
+        self.controller = controller
+    }
+
+    func run(expectedGeneration: Int) async -> CopyResult {
+        await controller.copySelection(strategy: .keyContent, expectedGeneration: expectedGeneration)
+    }
+}
+
 final class SelectionCopyControllerTests: XCTestCase {
     func testCopyArmsStateOnlyWhenChangeCountChanges() async {
         let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
@@ -232,6 +291,55 @@ final class SelectionCopyControllerTests: XCTestCase {
         let result = await controller.copySelection(strategy: .keyContent, expectedGeneration: 7)
 
         XCTAssertEqual(result, .copied)
+        XCTAssertEqual(poster.copyCount, 1)
+    }
+
+    func testGenerationBoundCopyKeepsStopAfterAnInProgressPost() async {
+        let permit = RuntimeActionPermit()
+        permit.open(for: 1)
+        let eligibility = ActionEligibilityChecker(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            permit: permit
+        )
+        let clipboard = FakeClipboard(changeCount: 1, payloadKind: .empty, text: nil)
+        let poster = BlockingCopyPoster { clipboard.changeCount = 2 }
+        let controller = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+        let lifecycleFinished = LockedFlag()
+        let operation = SendableCopyOperation(controller: controller)
+
+        let copyTask = Task {
+            await operation.run(expectedGeneration: 1)
+        }
+        await poster.waitUntilStarted()
+
+        let lifecycleTask = Task {
+            permit.close()
+            permit.open(for: 2)
+            lifecycleFinished.set()
+        }
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertFalse(lifecycleFinished.isSet)
+
+        poster.releasePost()
+        let copyResult = await copyTask.value
+        XCTAssertEqual(copyResult, .copied)
+        await lifecycleTask.value
+        XCTAssertTrue(lifecycleFinished.isSet)
+
+        let oldGenerationResult = await controller.copySelection(
+            strategy: .keyContent,
+            expectedGeneration: 1
+        )
+        XCTAssertEqual(oldGenerationResult, .unavailable)
         XCTAssertEqual(poster.copyCount, 1)
     }
 }
