@@ -1,0 +1,119 @@
+import XCTest
+@testable import Ducp
+
+/// Task 5 复制控制器测试替身：postCopy 必然失败，用于断言 `.unavailable`。
+private final class FailingKeyboardPoster: KeyboardEventPosting {
+    func postCopy() throws { throw KeyboardEventPostingError.eventCreationFailed }
+    func postPaste() throws { throw KeyboardEventPostingError.eventCreationFailed }
+}
+
+/// Task 5 复制控制器测试替身：在控制器读取选区文本时推进 changeCount，
+/// 模拟复制成功后、改写前的并发剪贴板变更，验证改写前的 fail-closed 复核。
+private final class ConcurrentWriteFakeClipboard: ClipboardClient {
+    var changeCount: Int
+    var payloadKind: ClipboardPayloadKind
+    var text: String?
+    private(set) var replacedText: String?
+
+    init(changeCount: Int, payloadKind: ClipboardPayloadKind, text: String?) {
+        self.changeCount = changeCount
+        self.payloadKind = payloadKind
+        self.text = text
+    }
+
+    var canReplaceTextRepresentations: Bool { payloadKind == .textOnly }
+    func plainText() -> String? {
+        // 读取即代表另一个进程在复制之后写入剪贴板（changeCount 推进）。
+        changeCount += 1
+        return text
+    }
+    @discardableResult
+    func replaceTextRepresentations(with text: String) -> Bool {
+        guard payloadKind == .textOnly else { return false }
+        replacedText = text
+        self.text = text
+        return true
+    }
+}
+
+final class SelectionCopyControllerTests: XCTestCase {
+    func testCopyArmsStateOnlyWhenChangeCountChanges() async {
+        let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
+        let clipboard = FakeClipboard(changeCount: 4, payloadKind: .textOnly, text: text)
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 5 }
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .copied)
+        XCTAssertEqual(clipboard.replacedText, "ducp")
+    }
+
+    func testUnchangedClipboardDoesNotReportCopySuccess() async {
+        let controller = SelectionCopyController(
+            clipboard: FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil),
+            poster: FakeKeyboardPoster(),
+            extractor: .init()
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent)
+        XCTAssertEqual(result, .notCopied)
+    }
+
+    func testNonTextClipboardIsNotRewrittenAfterCopy() async {
+        let clipboard = FakeClipboard(changeCount: 1, payloadKind: .containsNonText, text: "Key: ducp")
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+
+        let result = await controller.copySelection(strategy: .keyContent)
+        XCTAssertEqual(result, .copied)
+        XCTAssertNil(clipboard.replacedText)
+    }
+
+    func testCopyFailureReturnsUnavailable() async {
+        let controller = SelectionCopyController(
+            clipboard: FakeClipboard(changeCount: 0, payloadKind: .empty, text: nil),
+            poster: FailingKeyboardPoster(),
+            extractor: .init()
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent)
+        XCTAssertEqual(result, .unavailable)
+    }
+
+    func testCopyWithoutExtractorMatchDoesNotRewrite() async {
+        let text = String(repeating: "没有明确字段的完整句子。", count: 20)
+        let clipboard = FakeClipboard(changeCount: 1, payloadKind: .textOnly, text: text)
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+
+        let result = await controller.copySelection(strategy: .keyContent)
+        XCTAssertEqual(result, .copied)
+        XCTAssertNil(clipboard.replacedText)
+        XCTAssertEqual(clipboard.plainText(), text)
+    }
+
+    func testEntireSelectionStrategyDoesNotRewrite() async {
+        let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
+        let clipboard = FakeClipboard(changeCount: 1, payloadKind: .textOnly, text: text)
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 2 }
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+
+        let result = await controller.copySelection(strategy: .entireSelection)
+        XCTAssertEqual(result, .copied)
+        XCTAssertNil(clipboard.replacedText)
+    }
+
+    func testConcurrentChangeBeforeRewriteSkipsRewrite() async {
+        let text = String(repeating: "这是不会被提取的说明文字。", count: 12) + "\nKey: ducp"
+        let clipboard = ConcurrentWriteFakeClipboard(changeCount: 4, payloadKind: .textOnly, text: text)
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 5 }
+        let controller = SelectionCopyController(clipboard: clipboard, poster: poster, extractor: .init())
+
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .copied)
+        XCTAssertNil(clipboard.replacedText)
+        XCTAssertEqual(clipboard.plainText(), text)
+    }
+}
