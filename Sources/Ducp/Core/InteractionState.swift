@@ -15,6 +15,9 @@ enum InteractionState: Equatable {
     case awaitingConfirmation
 
     mutating func recordSuccessfulCopy(at date: Date) {
+        // A successful copy observed while confirmation is pending must not
+        // rearm the paste state; copy monitoring is suspended until resolution.
+        guard self != .awaitingConfirmation else { return }
         self = .copiedAwaitingPaste(expiresAt: date.addingTimeInterval(60))
     }
 
