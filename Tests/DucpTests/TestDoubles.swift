@@ -71,3 +71,42 @@ final class FakeInputMonitor: GlobalInputMonitoring {
         handler?(event) ?? .pass
     }
 }
+
+/// Task 7 测试替身：可编程的复制控制器。记录调用过的文本策略，便于断言
+/// 协调器只把复制候选交给复制控制器。
+final class FakeCopyController: SelectionCopying {
+    var result: CopyResult
+    private(set) var strategies: [TextStrategy] = []
+    var onCopy: (() -> Void)?
+
+    init(result: CopyResult) { self.result = result }
+
+    func copySelection(strategy: TextStrategy) async -> CopyResult {
+        strategies.append(strategy)
+        onCopy?()
+        return result
+    }
+}
+
+/// Task 7 测试替身：可编程的粘贴控制器。确认模式不立即发送，只在
+/// `confirmPaste()` 时发送一次。
+final class FakePasteController: Pasting {
+    var pasteCount = 0
+    func requestPaste(action: PasteAction) throws -> PasteResult {
+        if action == .confirm { return .needsConfirmation }
+        return try confirmPaste()
+    }
+    func confirmPaste() throws -> PasteResult { pasteCount += 1; return .posted }
+    func cancelPaste() {}
+}
+
+/// Task 7 测试替身：可编程的权限客户端。
+final class FakePermissions: PermissionClient {
+    let accessibilityGranted: Bool
+    let inputMonitoringGranted: Bool
+    init(accessibility: Bool, inputMonitoring: Bool) {
+        accessibilityGranted = accessibility
+        inputMonitoringGranted = inputMonitoring
+    }
+    func openPrivacySettings() {}
+}

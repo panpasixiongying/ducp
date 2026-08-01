@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 enum PasteTrigger: String, CaseIterable, Codable {
@@ -22,7 +23,12 @@ struct DucpSettings: Equatable, Codable {
     var textStrategy: TextStrategy
 }
 
-final class SettingsStore {
+/// 持久化设置存储。是启用状态与三项设置的单一事实来源：菜单栏界面写入这里，
+/// `DucpCoordinator` 在每次事件判定时从这里读取当前设置。
+///
+/// 遵循 `ObservableObject` 以便 SwiftUI 通过 `@ObservedObject` 绑定到同一份设置，
+/// 而不在视图里复制一份 `DucpSettings`。
+final class SettingsStore: ObservableObject {
     private enum Key {
         static let isEnabled = "ducp.isEnabled"
         static let pasteTrigger = "ducp.pasteTrigger"
@@ -32,24 +38,26 @@ final class SettingsStore {
 
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    @Published var settings: DucpSettings {
+        didSet {
+            defaults.set(settings.isEnabled, forKey: Key.isEnabled)
+            defaults.set(settings.pasteTrigger.rawValue, forKey: Key.pasteTrigger)
+            defaults.set(settings.pasteAction.rawValue, forKey: Key.pasteAction)
+            defaults.set(settings.textStrategy.rawValue, forKey: Key.textStrategy)
+        }
     }
 
-    var settings: DucpSettings {
-        get {
-            DucpSettings(
-                isEnabled: defaults.object(forKey: Key.isEnabled) as? Bool ?? false,
-                pasteTrigger: PasteTrigger(rawValue: defaults.string(forKey: Key.pasteTrigger) ?? "") ?? .nextDoubleClick,
-                pasteAction: PasteAction(rawValue: defaults.string(forKey: Key.pasteAction) ?? "") ?? .immediate,
-                textStrategy: TextStrategy(rawValue: defaults.string(forKey: Key.textStrategy) ?? "") ?? .keyContent
-            )
-        }
-        set {
-            defaults.set(newValue.isEnabled, forKey: Key.isEnabled)
-            defaults.set(newValue.pasteTrigger.rawValue, forKey: Key.pasteTrigger)
-            defaults.set(newValue.pasteAction.rawValue, forKey: Key.pasteAction)
-            defaults.set(newValue.textStrategy.rawValue, forKey: Key.textStrategy)
-        }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.settings = Self.load(from: defaults)
+    }
+
+    private static func load(from defaults: UserDefaults) -> DucpSettings {
+        DucpSettings(
+            isEnabled: defaults.object(forKey: Key.isEnabled) as? Bool ?? false,
+            pasteTrigger: PasteTrigger(rawValue: defaults.string(forKey: Key.pasteTrigger) ?? "") ?? .nextDoubleClick,
+            pasteAction: PasteAction(rawValue: defaults.string(forKey: Key.pasteAction) ?? "") ?? .immediate,
+            textStrategy: TextStrategy(rawValue: defaults.string(forKey: Key.textStrategy) ?? "") ?? .keyContent
+        )
     }
 }
