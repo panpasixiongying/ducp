@@ -15,14 +15,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = SettingsStore()
         settingsStore = store
         // 生产装配复用同一组权限 / 安全输入 / 会话安全客户端：协调器与复制/粘贴
-        // 控制器共享同一个资格检查器，确保判定与执行边界上的状态完全一致。
+        // 控制器共享同一个资格检查器与同一个运行时许可，确保判定与执行边界上的状态
+        // 完全一致。协调器在监听启动成功后打开许可、停止/复位前关闭；控制器发送
+        // 边界复核该许可，杜绝停止期间在途/排队的操作继续生成键盘事件。
         let permissions = MacPermissionClient()
         let secureInput = MacSecureInputClient()
         let sessionSecurity = MacSessionSecurityClient()
+        let permit = RuntimeActionPermit()
         let eligibility = ActionEligibilityChecker(
             permissions: permissions,
             secureInput: secureInput,
-            sessionSecurity: sessionSecurity
+            sessionSecurity: sessionSecurity,
+            permit: permit
         )
         coordinator = DucpCoordinator(
             permissions: permissions,
@@ -40,7 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsStore: store,
             secureInput: secureInput,
             sessionSecurity: sessionSecurity,
-            eligibility: eligibility
+            eligibility: eligibility,
+            permit: permit
         )
         super.init()
     }

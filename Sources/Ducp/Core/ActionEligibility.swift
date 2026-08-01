@@ -10,25 +10,54 @@ protocol ActionEligibilityChecking {
     var isEligible: Bool { get }
 }
 
-/// 生产资格检查器：辅助功能 + 输入监控权限全部授予、无全局安全输入、焦点元素
-/// 不是安全文本框、会话不在登录/锁屏状态，才算可执行。
+/// 运行时动作许可：协调器控制的“监听活动”状态。
+///
+/// 监听成功启动后才打开，停止 / 复位前先关闭。复制/粘贴控制器通过共享的资格检查器
+/// 在发送合成键盘事件前复核该许可，确保停止期间排队或在途的复制/粘贴操作不会继续
+/// 生成 `Cmd+C` / `Cmd+V`。协调器在主执行器写入，而复制控制器的非隔离异步任务在
+/// 后台线程读取，因此读写都用锁保护（跨线程安全）。
+final class RuntimeActionPermit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _isActive = false
+
+    /// 监听当前是否活动。
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isActive
+    }
+
+    /// 打开 / 关闭许可。
+    func setActive(_ active: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        _isActive = active
+    }
+}
+
+/// 生产资格检查器：运行时许可打开（协调器正在监听）且辅助功能 + 输入监控权限全部
+/// 授予、无全局安全输入、焦点元素不是安全文本框、会话不在登录/锁屏状态，才算可执行。
 final class ActionEligibilityChecker: ActionEligibilityChecking {
     private let permissions: PermissionClient
     private let secureInput: SecureInputClient
     private let sessionSecurity: SessionSecurityClient
+    private let permit: RuntimeActionPermit
 
     init(
         permissions: PermissionClient,
         secureInput: SecureInputClient,
-        sessionSecurity: SessionSecurityClient
+        sessionSecurity: SessionSecurityClient,
+        permit: RuntimeActionPermit = RuntimeActionPermit()
     ) {
         self.permissions = permissions
         self.secureInput = secureInput
         self.sessionSecurity = sessionSecurity
+        self.permit = permit
     }
 
     var isEligible: Bool {
-        permissions.accessibilityGranted
+        permit.isActive
+            && permissions.accessibilityGranted
             && permissions.inputMonitoringGranted
             && !secureInput.isSecureInputActive
             && !secureInput.isSecureTextElementFocused()

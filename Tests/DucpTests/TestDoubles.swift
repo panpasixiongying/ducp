@@ -172,8 +172,38 @@ final class ThrowingInputMonitor: GlobalInputMonitoring {
 final class FakeCoordinatorPlatform: CoordinatorPlatform {
     var doubleClickInterval: TimeInterval
     var isMainThread: Bool
-    init(doubleClickInterval: TimeInterval = 0.5, isMainThread: Bool = true) {
+    var foregroundBundleIdentifier: String?
+    init(doubleClickInterval: TimeInterval = 0.5, isMainThread: Bool = true, foregroundBundleIdentifier: String? = nil) {
         self.doubleClickInterval = doubleClickInterval
         self.isMainThread = isMainThread
+        self.foregroundBundleIdentifier = foregroundBundleIdentifier
+    }
+}
+
+/// Task 7 fix round 3 测试替身：可挂起的复制控制器。
+///
+/// `copySelection` 启动后停在挂起状态（不立即返回），由测试通过 `releasePending()`
+/// 释放并返回预置结果。用于确定性验证旧世代（stop/重新启用后）的复制结果被协调器
+/// 忽略：既不武装下一次双击粘贴，也不 fail-close 新监听。不使用任何 sleep 等待，
+/// 释放时机完全由测试控制。
+final class GatedCopyController: SelectionCopying {
+    private(set) var strategies: [TextStrategy] = []
+    private(set) var startedCount = 0
+    private var continuations: [CheckedContinuation<CopyResult, Never>] = []
+    var result: CopyResult = .copied
+
+    func copySelection(strategy: TextStrategy) async -> CopyResult {
+        strategies.append(strategy)
+        startedCount += 1
+        return await withCheckedContinuation { continuations.append($0) }
+    }
+
+    /// 释放所有挂起的复制操作，返回 `result`。
+    func releasePending() {
+        let pending = continuations
+        continuations.removeAll()
+        for continuation in pending {
+            continuation.resume(returning: result)
+        }
     }
 }

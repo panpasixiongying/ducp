@@ -142,6 +142,32 @@ final class SelectionCopyControllerTests: XCTestCase {
         XCTAssertEqual(poster.copyCount, 0)
     }
 
+    func testCopyBoundaryHonorsRuntimePermit() async {
+        // 生产发送边界包含协调器控制的运行时许可：许可关闭（未监听 / 已停止）时
+        // 即使权限与安全状态都满足，控制器也不得发出 Cmd+C。
+        let permit = RuntimeActionPermit()
+        permit.setActive(false)
+        let eligibility = ActionEligibilityChecker(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            permit: permit
+        )
+        let clipboard = FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil)
+        let poster = FakeKeyboardPoster()
+        let controller = SelectionCopyController(
+            clipboard: clipboard,
+            poster: poster,
+            extractor: .init(),
+            eligibility: eligibility
+        )
+
+        let result = await controller.copySelection(strategy: .keyContent)
+
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(poster.copyCount, 0)
+    }
+
     func testCopyRechecksEligibilityImmediatelyBeforePosting() async {
         let eligibility = FakeEligibility(isEligible: true)
         let clipboard = FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil)

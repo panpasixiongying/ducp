@@ -532,6 +532,117 @@ final class DucpCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.interactionState, .idle)
     }
 
+    // MARK: - Fix Round 3: 运行时许可与复制世代绑定
+
+    func testRuntimePermitClosedOnDisableAndReopenedOnStart() throws {
+        let permit = RuntimeActionPermit()
+        let monitor = FakeInputMonitor()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: FakeCopyController(result: .copied),
+            pasteController: FakePasteController(),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            permit: permit
+        )
+        XCTAssertFalse(permit.isActive)  // 初始 fail-closed：未启动监听
+
+        try coordinator.setEnabled(true)
+        XCTAssertTrue(permit.isActive)  // 仅在监听启动成功后打开
+
+        try coordinator.setEnabled(false)
+        XCTAssertFalse(permit.isActive)  // 停止前先关闭
+    }
+
+    func testStaleQueuedCopyDoesNotDispatchAfterDisableReenable() async throws {
+        let gated = GatedCopyController()
+        let monitor = FakeInputMonitor()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: gated,
+            pasteController: FakePasteController(),
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5)
+        )
+        try coordinator.setEnabled(true)
+        XCTAssertEqual(monitor.startCount, 1)
+
+        // 触发复制候选：复制任务排队（尚未执行），捕获当前世代 1。
+        _ = dispatchDragEnd(on: monitor)
+
+        // 不 yield，同步禁用并重新启用：新世代，排队的陈旧任务仍未执行。
+        try coordinator.setEnabled(false)
+        try coordinator.setEnabled(true)
+        XCTAssertEqual(monitor.startCount, 2)
+
+        // 让排队的陈旧复制任务执行：世代已变，不应交给复制控制器（不发 Cmd+C）。
+        await waitUntilSettled(coordinator)
+
+        XCTAssertEqual(gated.startedCount, 0)
+        XCTAssertTrue(gated.strategies.isEmpty)
+        XCTAssertEqual(coordinator.interactionState, .idle)
+        XCTAssertEqual(coordinator.status, .enabled)
+        XCTAssertEqual(monitor.stopCount, 1)  // 只有 setEnabled(false) 那一次
+        XCTAssertTrue(store.settings.isEnabled)
+    }
+
+    func testStaleHeldCopyResultIgnoredAfterDisableReenable() async throws {
+        let gated = GatedCopyController()
+        let monitor = FakeInputMonitor()
+        let paste = FakePasteController()
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: gated,
+            pasteController: paste,
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5)
+        )
+        try coordinator.setEnabled(true)
+
+        // 触发复制候选，等待复制任务真正开始（挂起等待释放）。
+        _ = dispatchDragEnd(on: monitor)
+        await waitUntil { gated.startedCount == 1 }
+
+        // 禁用并重新启用：新世代监听在运行。
+        try coordinator.setEnabled(false)
+        try coordinator.setEnabled(true)
+        XCTAssertEqual(monitor.startCount, 2)
+
+        // 释放旧的挂起复制：结果必须被忽略。
+        gated.releasePending()
+        await waitUntilSettled(coordinator)
+
+        // 旧结果不武装新监听：下一次双击不粘贴。
+        let clicks = dispatchDoubleClick(on: monitor, firstAt: 60, secondAt: 60.2)
+        XCTAssertEqual(clicks.secondDown, .pass)
+        XCTAssertEqual(paste.pasteCount, 0)
+        XCTAssertEqual(coordinator.interactionState, .idle)
+        XCTAssertEqual(coordinator.status, .enabled)
+        XCTAssertEqual(monitor.stopCount, 1)  // 只有 setEnabled(false) 那一次
+        XCTAssertTrue(store.settings.isEnabled)
+    }
+
     // MARK: - 帮助方法
 
     private struct Context {

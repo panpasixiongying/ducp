@@ -52,6 +52,10 @@ final class DucpCoordinator: ObservableObject {
     /// 并发窗口一致，因此对非隔离世代字段的读写不会并发。
     nonisolated(unsafe) private var monitorGeneration = 0
 
+    /// 运行时动作许可：监听成功启动后打开、停止/复位前关闭。与生产装配共享给
+    /// 复制/粘贴控制器的资格检查器，是控制器发送边界上的最终活动复核。
+    private let permit: RuntimeActionPermit
+
     init(
         permissions: PermissionClient,
         monitor: GlobalInputMonitoring,
@@ -61,7 +65,8 @@ final class DucpCoordinator: ObservableObject {
         secureInput: SecureInputClient = MacSecureInputClient(),
         sessionSecurity: SessionSecurityClient = MacSessionSecurityClient(),
         platform: CoordinatorPlatform = AppKitCoordinatorPlatform(),
-        eligibility: ActionEligibilityChecking? = nil
+        eligibility: ActionEligibilityChecking? = nil,
+        permit: RuntimeActionPermit? = nil
     ) {
         self.permissions = permissions
         self.monitor = monitor
@@ -71,12 +76,15 @@ final class DucpCoordinator: ObservableObject {
         self.secureInput = secureInput
         self.sessionSecurity = sessionSecurity
         self.platform = platform
-        // 未显式注入资格检查器时，用同一组权限 / 安全输入 / 会话安全客户端构造，
-        // 与生产装配（AppDelegate 注入同一实例）保持一致。
+        // 未显式注入资格检查器时，用同一组权限 / 安全输入 / 会话安全客户端与同一
+        // 运行时许可构造，与生产装配（AppDelegate 注入同一实例）保持一致。
+        let resolvedPermit = permit ?? RuntimeActionPermit()
+        self.permit = resolvedPermit
         self.eligibility = eligibility ?? ActionEligibilityChecker(
             permissions: permissions,
             secureInput: secureInput,
-            sessionSecurity: sessionSecurity
+            sessionSecurity: sessionSecurity,
+            permit: resolvedPermit
         )
 
         // 监听被系统禁用（并已自动重启一次）时通知 UI：fail-closed 完全停止监听。
@@ -133,14 +141,17 @@ final class DucpCoordinator: ObservableObject {
             throw error
         }
         monitorGeneration += 1
+        permit.setActive(true)  // 仅在监听启动成功后打开运行时许可
         status = .enabled
         settingsStore.settings.isEnabled = true
     }
 
     /// 停止监听并复位全部运行状态。持久化 `isEnabled` 同时写回 false，
     /// 使菜单栏切换（读取 `settingsStore.settings.isEnabled`）与运行时一致。
-    /// 世代递增使任何排队中的旧 tap 禁用回调失效。
+    /// 世代递增使任何排队中的旧 tap 禁用回调失效；运行时许可先关闭，杜绝在途
+    /// 复制/粘贴操作继续生成键盘事件。
     private func stopMonitor() {
+        permit.setActive(false)  // 停止/复位前先关闭运行时许可
         monitor.stop()
         classifier = nil
         interactionState = .idle
@@ -253,13 +264,20 @@ final class DucpCoordinator: ObservableObject {
             break
 
         case .copyCandidate:
-            // 边界复核：资格不成立（权限撤销、安全输入、锁屏）则不交给复制控制器；
-            // 控制器发送 Cmd+C 前还会再做一次最终复核。
+            // 边界复核：资格不成立（权限撤销、安全输入、锁屏、监听未活动）则不交给
+            // 复制控制器；控制器发送 Cmd+C 前还会再做一次最终复核。
             guard eligibility.isEligible else { return }
             let strategy = settingsStore.settings.textStrategy
+            let generation = monitorGeneration
             Task { [weak self] in
                 guard let self else { return }
+                // 排队中的陈旧复制任务（世代已变，stop/重新启用后）不再交给复制
+                // 控制器：即使新监听的运行时许可已重新打开，旧世代任务也不得发出
+                // Cmd+C。任务继承主执行器隔离，与世代写同一串行域。
+                guard generation == self.monitorGeneration else { return }
                 let result = await self.copyController.copySelection(strategy: strategy)
+                // 结果返回时世代已变：忽略结果，不改动新监听/状态。
+                guard generation == self.monitorGeneration else { return }
                 switch result {
                 case .copied:
                     self.interactionState.recordSuccessfulCopy(at: Date())
