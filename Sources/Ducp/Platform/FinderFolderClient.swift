@@ -5,8 +5,9 @@ protocol FinderFolderProviding {
     func currentFolderURL() throws -> URL
 }
 
+@MainActor
 protocol TerminalOpening {
-    func openTerminal(at folderURL: URL) throws
+    func openTerminal(at folderURL: URL) async throws
 }
 
 protocol PathClipboardWriting {
@@ -50,12 +51,21 @@ final class MacFinderFolderProvider: FinderFolderProviding {
             throw FinderFolderError.noWindow
         }
 
-        let folderURL = URL(fileURLWithPath: path)
+        return try Self.validateFolderURL(
+            URL(fileURLWithPath: path),
+            fileManager: fileManager
+        )
+    }
+
+    static func validateFolderURL(_ folderURL: URL, fileManager: FileManager) throws -> URL {
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: folderURL.path, isDirectory: &isDirectory),
               isDirectory.boolValue
         else {
             throw FinderFolderError.notDirectory
+        }
+        guard fileManager.isReadableFile(atPath: folderURL.path) else {
+            throw FinderFolderError.unavailable
         }
         return folderURL
     }
@@ -84,6 +94,7 @@ final class MacFinderFolderProvider: FinderFolderProviding {
 }
 
 /// 使用系统 Terminal 打开指定文件夹。
+@MainActor
 final class MacTerminalOpener: TerminalOpening {
     private let workspace: NSWorkspace
     private let terminalURL: URL
@@ -96,15 +107,25 @@ final class MacTerminalOpener: TerminalOpening {
         self.terminalURL = terminalURL
     }
 
-    func openTerminal(at folderURL: URL) throws {
+    func openTerminal(at folderURL: URL) async throws {
         guard FileManager.default.fileExists(atPath: terminalURL.path) else {
             throw FinderFolderError.unavailable
         }
-        workspace.open(
-            [folderURL],
-            withApplicationAt: terminalURL,
-            configuration: NSWorkspace.OpenConfiguration()
-        ) { _, _ in }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            workspace.open(
+                [folderURL],
+                withApplicationAt: terminalURL,
+                configuration: NSWorkspace.OpenConfiguration()
+            ) { application, error in
+                if error != nil {
+                    continuation.resume(throwing: FinderFolderError.unavailable)
+                } else if application != nil {
+                    continuation.resume(returning: ())
+                } else {
+                    continuation.resume(throwing: FinderFolderError.unavailable)
+                }
+            }
+        }
     }
 }
 

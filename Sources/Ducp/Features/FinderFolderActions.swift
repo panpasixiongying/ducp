@@ -26,10 +26,10 @@ final class FinderFolderActions: ObservableObject {
         }
     }
 
-    func openTerminal() {
+    func openTerminal() async {
         guard let currentFolderURL else { return }
         do {
-            try terminal.openTerminal(at: currentFolderURL)
+            try await terminal.openTerminal(at: currentFolderURL)
             message = "已在终端中打开文件夹"
         } catch {
             message = Self.message(for: error)
