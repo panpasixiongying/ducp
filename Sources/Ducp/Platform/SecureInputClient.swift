@@ -13,7 +13,8 @@ enum SecureTextFocusState: Equatable {
 protocol SecureInputClient: AnyObject {
     /// macOS 全局“安全输入”是否开启（`IsSecureEventInputEnabled()`）。
     var isSecureInputActive: Bool { get }
-    /// 可访问性焦点元素的安全状态；无法可靠读取时必须返回 `.unknown`。
+    /// 可访问性焦点元素的安全状态；无法可靠读取时返回 `.unknown`。调用方只拦截
+    /// 明确的 `.secure`，全局安全输入检查负责无法读取焦点的场景。
     var secureTextFocusState: SecureTextFocusState { get }
 }
 
@@ -22,7 +23,7 @@ protocol SecureInputClient: AnyObject {
 /// - 全局安全输入使用 `IsSecureEventInputEnabled()`。
 /// - 焦点元素检查读取系统级可访问性焦点元素的子角色；无权读取或子角色不是
 ///   `AXSecureTextField`（`kAXSecureTextFieldSubrole`）时返回 `.notSecure`；无法可靠读取
-///   时返回 `.unknown`，以便调用方失败关闭。
+///   时返回 `.unknown`；调用方仅在明确识别为安全文本框时停止当前复制/粘贴。
 final class MacSecureInputClient: SecureInputClient {
     var isSecureInputActive: Bool {
         IsSecureEventInputEnabled()

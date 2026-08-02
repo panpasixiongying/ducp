@@ -118,7 +118,15 @@ final class DucpCoordinator: ObservableObject {
 
     /// 权限是否全部授予。UI 据此决定是否显示“打开系统设置”入口。
     var permissionsGranted: Bool {
-        permissions.accessibilityGranted && permissions.inputMonitoringGranted
+        permissionStatus.isGranted
+    }
+
+    /// 两项权限的即时状态，帮助用户定位开关失败原因。
+    var permissionStatus: DucpPermissionStatus {
+        DucpPermissionStatus(
+            accessibilityGranted: permissions.accessibilityGranted,
+            inputMonitoringGranted: permissions.inputMonitoringGranted
+        )
     }
 
     func openPrivacySettings() {
@@ -249,14 +257,13 @@ final class DucpCoordinator: ObservableObject {
             return .pass
         }
 
-        // 安全输入：一律放行，不交给控制器。焦点查询未知时也放行当前事件，但
-        // 同时停止监听，避免把无法证明安全的焦点当作普通字段继续处理。
+        // 全局安全输入：一律放行，不交给控制器。焦点查询明确为安全文本框时也放行；
+        // AX 无法提供焦点信息时依赖全局安全输入检查，保持普通应用中的复制可用。
         guard !secureInput.isSecureInputActive else {
             return .pass
         }
         let focusState = secureInput.secureTextFocusState
-        guard focusState == .notSecure else {
-            if focusState == .unknown { stopMonitor() }
+        guard focusState != .secure else {
             return .pass
         }
 

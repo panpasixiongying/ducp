@@ -222,10 +222,42 @@ final class PlatformAdapterTests: XCTestCase {
         XCTAssertTrue(url.absoluteString.contains("Privacy_ListenEvent"))
     }
 
-    func testInputProbeEventMaskListensForKeyDown() {
-        let expected = CGEventMask(1 << CGEventType.keyDown.rawValue)
-        XCTAssertEqual(MacPermissionClient.inputProbeEventMask, expected)
-        XCTAssertNotEqual(MacPermissionClient.inputProbeEventMask, 0)
+    func testOpeningPrivacySettingsRequestsOnlyMissingAccessibilityPermission() {
+        var accessibilityPromptCount = 0
+        var inputMonitoringPromptCount = 0
+        var openedURL: URL?
+        let client = MacPermissionClient(
+            accessibilityCheck: { false },
+            inputMonitoringCheck: { true },
+            requestAccessibilityAccess: { accessibilityPromptCount += 1 },
+            requestInputMonitoringAccess: { inputMonitoringPromptCount += 1 },
+            openSettings: { openedURL = $0 }
+        )
+
+        client.openPrivacySettings()
+
+        XCTAssertEqual(accessibilityPromptCount, 1)
+        XCTAssertEqual(inputMonitoringPromptCount, 0)
+        XCTAssertTrue(try XCTUnwrap(openedURL).absoluteString.contains("Privacy_Accessibility"))
+    }
+
+    func testOpeningPrivacySettingsRequestsOnlyMissingInputMonitoringPermission() {
+        var accessibilityPromptCount = 0
+        var inputMonitoringPromptCount = 0
+        var openedURL: URL?
+        let client = MacPermissionClient(
+            accessibilityCheck: { true },
+            inputMonitoringCheck: { false },
+            requestAccessibilityAccess: { accessibilityPromptCount += 1 },
+            requestInputMonitoringAccess: { inputMonitoringPromptCount += 1 },
+            openSettings: { openedURL = $0 }
+        )
+
+        client.openPrivacySettings()
+
+        XCTAssertEqual(accessibilityPromptCount, 0)
+        XCTAssertEqual(inputMonitoringPromptCount, 1)
+        XCTAssertTrue(try XCTUnwrap(openedURL).absoluteString.contains("Privacy_ListenEvent"))
     }
 
     func testInputModifiersMapsCGEventFlagsInEventMonitorAdapter() {

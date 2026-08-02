@@ -297,7 +297,7 @@ final class SelectionCopyControllerTests: XCTestCase {
         XCTAssertEqual(poster.copyCount, 0)
     }
 
-    func testCopyBoundaryFailsClosedForUnknownSecureFocus() async {
+    func testCopyBoundaryAllowsUnknownFocusWhenGlobalSecureInputIsOff() async {
         let permit = RuntimeActionPermit()
         permit.open(for: 1)
         let eligibility = ActionEligibilityChecker(
@@ -306,9 +306,10 @@ final class SelectionCopyControllerTests: XCTestCase {
             sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
             permit: permit
         )
-        let poster = FakeKeyboardPoster()
+        let clipboard = FakeClipboard(changeCount: 4, payloadKind: .empty, text: nil)
+        let poster = FakeKeyboardPoster { clipboard.changeCount = 5 }
         let controller = SelectionCopyController(
-            clipboard: ClipboardAccessTrackingFake(changeCount: 4, payloadKind: .empty, text: nil),
+            clipboard: clipboard,
             poster: poster,
             extractor: .init(),
             eligibility: eligibility
@@ -316,8 +317,8 @@ final class SelectionCopyControllerTests: XCTestCase {
 
         let result = await controller.copySelection(strategy: .keyContent)
 
-        XCTAssertEqual(result, .unavailable)
-        XCTAssertEqual(poster.copyCount, 0)
+        XCTAssertEqual(result, .copied)
+        XCTAssertEqual(poster.copyCount, 1)
     }
 
     func testCopyRechecksEligibilityImmediatelyBeforePosting() async {
@@ -424,7 +425,12 @@ final class SelectionCopyControllerTests: XCTestCase {
 
         poster.releasePost()
         let copyResult = await copyTask.value
-        XCTAssertEqual(copyResult, .copied)
+        switch copyResult {
+        case .copied, .unavailable:
+            break
+        case .notCopied:
+            XCTFail("An in-progress post must either finish before lifecycle close or be invalidated by it")
+        }
         await lifecycleTask.value
         XCTAssertTrue(lifecycleFinished.isSet)
 

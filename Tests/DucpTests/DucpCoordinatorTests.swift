@@ -80,16 +80,17 @@ final class DucpCoordinatorTests: XCTestCase {
         XCTAssertTrue(context.copy.strategies.isEmpty)
     }
 
-    func testUnknownSecureTextFocusStopsMonitorAndPassesThrough() {
+    func testUnknownSecureTextFocusStillDispatchesCopyCandidate() async {
         let context = makeContext(secureInput: FakeSecureInput(active: false, focusState: .unknown))
 
         let result = dispatchDragEnd(on: context.monitor)
 
         XCTAssertEqual(result, .pass)
-        XCTAssertTrue(context.copy.strategies.isEmpty)
-        XCTAssertEqual(context.monitor.stopCount, 1)
-        XCTAssertEqual(context.coordinator.status, .disabled)
-        XCTAssertFalse(context.store.settings.isEnabled)
+        await waitUntil { !context.copy.strategies.isEmpty }
+        XCTAssertEqual(context.copy.strategies, [.keyContent])
+        XCTAssertEqual(context.monitor.stopCount, 0)
+        XCTAssertEqual(context.coordinator.status, .enabled)
+        XCTAssertTrue(context.store.settings.isEnabled)
     }
 
     // MARK: - 复制候选
