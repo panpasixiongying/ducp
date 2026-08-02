@@ -6,6 +6,10 @@ rust-version = "1.82"
 description = "Portable core for the ducp Windows client"
 license = "MIT"
 
+[[bin]]
+name = "ducp"
+path = "src/main.rs"
+
 [dependencies]
 regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }

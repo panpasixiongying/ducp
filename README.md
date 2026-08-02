@@ -2,7 +2,7 @@
 
 `ducp` 是面向 macOS 14+ 的原生菜单栏复制工具。拖拽选中文字后，它通过来源应用的标准 `Cmd+C` 自动复制；随后可用“下一次双击”或 `Shift` + 双击把当前剪贴板内容粘贴到目标应用。
 
-第一版不使用 AI、网络、遥测，也不会把复制内容写入磁盘或偏好设置；可选的剪贴板历史只保存在内存中。Windows 客户端尚未实现。
+第一版不使用 AI、网络、遥测，也不会把复制内容写入磁盘或偏好设置；可选的剪贴板历史只保存在内存中。Windows 客户端使用独立的 Rust/Win32 实现。
 
 ## 运行前提
 
@@ -74,6 +74,24 @@ DUCP_NOTARIZE=1 ./scripts/build-macos-dmg.sh
 - 权限或安全状态在复制、粘贴前会再次校验；不满足条件时不会生成键盘事件，并会停止当前监听。
 - 源应用与目标应用必须支持标准 `Cmd+C` / `Cmd+V`。
 - 关键内容模式使用 `NSPasteboard.changeCount` 在写回前检查并发变更。macOS 没有原子条件写入 API，因此最后一次检查与写入之间仍存在极小的跨进程竞争窗口；检测到已发生的变更时会保留新剪贴板内容。
+
+## Windows 版
+
+Windows 客户端支持 Windows 10 22H2 和 Windows 11 x64，使用 Rust 与原生 Win32 托盘窗口。它是单文件便携程序，不需要管理员权限，不创建安装器、服务、注册表自启动项或网络连接。
+
+在 Windows 开发机上构建：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
+```
+
+脚本会运行格式检查、测试和 release 构建，并在 `dist\` 输出 `ducp.exe` 与 `ducp.exe.sha256`。分发时直接运行或复制这个 `ducp.exe` 即可，不需要安装步骤。设置保存在 `%APPDATA%\ducp\settings.json`；剪贴板历史默认关闭，只存在内存中，退出或重启后清空。
+
+Windows 托盘菜单中的功能与 macOS 版对应：选区复制、下一次双击或 `Shift` + 双击粘贴、立即/确认粘贴、关键内容/全部选区、Explorer 当前文件夹终端和路径复制。Windows Terminal 可用时使用 `wt.exe`，否则回退到 PowerShell。`Alt+V` 只在 ducp 菜单窗口处于活动状态时打开历史面板，菜单关闭时不会影响其他程序的正常输入。
+
+安全桌面、锁屏、非活动会话、密码控件或高完整性目标窗口会使操作 fail-closed；此时不发送模拟键盘事件，原应用输入继续传递。程序不保存剪贴板文本、路径、日志或遥测。
+
+公开分发时建议对 `ducp.exe` 使用 Authenticode 代码签名。未签名文件可能触发 Windows SmartScreen 提示；这不代表程序需要管理员权限，也不会自动授予系统权限。
 
 ## 验证记录
 
