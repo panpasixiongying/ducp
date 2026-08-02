@@ -139,8 +139,8 @@ impl DucpController {
 
         // Win32 invokes both callbacks on the UI thread that owns the adapters. The adapters
         // retain them only while enabled; the pointer is therefore valid until `disable` stops
-        // both adapters. The application keeps the controller in its stable `Arc<Mutex<_>>`
-        // allocation for the lifetime of the listeners.
+        // both adapters. The application keeps the controller in a stable allocation for the
+        // lifetime of the listeners.
         let controller_address = self as *mut Self as usize;
         self.listener.start(Box::new(move || {
             let controller = unsafe { &mut *(controller_address as *mut Self) };

@@ -19,7 +19,7 @@ cp "$repo_root/Resources/Ducp-Info.plist" "$app_bundle/Contents/Info.plist"
 # Fresh machines without that identity still get an ad-hoc bundle for local testing.
 signing_identity="${DUCP_SIGNING_IDENTITY:--}"
 if [[ "$signing_identity" == "-" ]] \
-   && security find-identity -v -p codesigning 2>/dev/null | rg -Fq '"ducp Local Signing"'; then
+   && security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"ducp Local Signing"'; then
     signing_identity="ducp Local Signing"
 fi
 # Developer ID builds need a hardened runtime and a trusted timestamp for notarization.

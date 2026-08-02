@@ -10,7 +10,8 @@ fn main() {
 
 #[cfg(windows)]
 fn run() -> Result<(), ducp_windows::PlatformError> {
-    use std::sync::{Arc, Mutex};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use ducp_windows::app::about_window::AboutWindow;
     use ducp_windows::app::history_window::{HistoryEvent, HistoryWindow};
@@ -41,7 +42,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
         Box::new(Win32MouseHook::default()),
         Box::new(Win32SecurityClient),
     );
-    let app = Arc::new(Mutex::new(AppState::new(
+    let app = Rc::new(RefCell::new(AppState::new(
         settings,
         controller,
         Box::new(Win32ClipboardClient::default()),
@@ -53,20 +54,17 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
         Box::new(NoopLocalShortcutHandler),
     )));
 
-    let history_app = Arc::clone(&app);
-    let history = Arc::new(Mutex::new(HistoryWindow::new(Box::new(
+    let history_app = Rc::clone(&app);
+    let history = Rc::new(RefCell::new(HistoryWindow::new(Box::new(
         move |event| match event {
             HistoryEvent::Close => {
-                if let Ok(mut app) = history_app.lock() {
-                    app.close_history();
-                    app.close_menu();
-                }
+                let mut app = history_app.borrow_mut();
+                app.close_history();
+                app.close_menu();
                 false
             }
             HistoryEvent::Select(index) => {
-                let Ok(mut app) = history_app.lock() else {
-                    return false;
-                };
+                let mut app = history_app.borrow_mut();
                 let Some(item) = app.history_items().get(index).cloned() else {
                     return false;
                 };
@@ -81,12 +79,10 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
 
     let about = AboutWindow::new()?;
 
-    let popup_app = Arc::clone(&app);
-    let popup_history = Arc::clone(&history);
+    let popup_app = Rc::clone(&app);
+    let popup_history = Rc::clone(&history);
     let popup = PopupWindow::new(Box::new(move |event| {
-        let Ok(mut app) = popup_app.lock() else {
-            return;
-        };
+        let mut app = popup_app.borrow_mut();
         match event {
             PopupEvent::About => about.show(),
             PopupEvent::TrayActivate => {
@@ -100,9 +96,8 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             PopupEvent::Close => app.close_menu(),
             PopupEvent::Key(key) => {
                 if app.handle_key(key) && app.history_is_open() {
-                    if let Ok(history) = popup_history.lock() {
-                        history.show_items(app.history_items());
-                    }
+                    let history = popup_history.borrow();
+                    history.show_items(app.history_items());
                 }
             }
             PopupEvent::Command(100) => {
@@ -154,9 +149,8 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             }
             PopupEvent::Command(111) => {
                 app.open_history();
-                if let Ok(history) = popup_history.lock() {
-                    history.show_items(app.history_items());
-                }
+                let history = popup_history.borrow();
+                history.show_items(app.history_items());
             }
             PopupEvent::Command(EXIT_COMMAND_ID) => {
                 app.shutdown();
@@ -175,10 +169,9 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             DispatchMessageW(&message);
         }
     }
-    if let Ok(mut app) = app.lock() {
-        let _ = app.save_settings(&settings_path);
-        app.shutdown();
-    }
+    let mut app = app.borrow_mut();
+    let _ = app.save_settings(&settings_path);
+    app.shutdown();
     drop(history);
     drop(popup);
     Ok(())

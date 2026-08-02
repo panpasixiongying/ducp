@@ -59,7 +59,7 @@ hdiutil create \
 
 codesign --verify --deep --strict "$app_bundle"
 hdiutil verify "$dmg_output" >/dev/null
-hdiutil imageinfo "$dmg_output" | rg -Fq 'Format: UDZO'
+hdiutil imageinfo "$dmg_output" | grep -Fq 'Format: UDZO'
 
 if [[ "${DUCP_NOTARIZE:-0}" == "1" ]]; then
     : "${DUCP_NOTARY_PROFILE:?DUCP_NOTARY_PROFILE must name an xcrun notarytool keychain profile}"
