@@ -8,6 +8,12 @@ pub mod core {
     pub mod shortcut;
 }
 
+pub mod platform;
+
+pub use platform::{
+    ClipboardClient, ClipboardListener, InjectedEventTag, InputPoster, PlatformError, PlatformEvent,
+};
+
 pub use core::clipboard_history::ClipboardHistory;
 pub use core::gesture_classifier::{
     GestureClassifier, GestureOutcome, GestureState, MouseEvent, MouseEventKind,
