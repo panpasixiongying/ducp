@@ -67,12 +67,12 @@ mod win32 {
                     .iter()
                     .position(|unit| *unit == 0)
                     .unwrap_or(units.len());
-                let text = String::from_utf16(&units[..length])
-                    .map_err(|_| PlatformError::InvalidFormat)?;
                 unsafe {
                     let _ = GlobalUnlock(handle);
                 }
-                Ok(Some(text))
+                String::from_utf16(&units[..length])
+                    .map(Some)
+                    .map_err(|_| PlatformError::InvalidFormat)
             })();
             unsafe { CloseClipboard().map_err(map_windows_error)? };
             result
@@ -103,11 +103,20 @@ mod win32 {
                     );
                     let _ = GlobalUnlock(handle);
                 }
-                unsafe {
-                    EmptyClipboard().map_err(map_windows_error)?;
+                if let Err(error) = unsafe { EmptyClipboard() } {
+                    unsafe {
+                        let _ = windows::Win32::Foundation::GlobalFree(Some(handle));
+                    }
+                    return Err(map_windows_error(error));
                 }
-                unsafe { SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(handle.0))) }
-                    .map_err(map_windows_error)?;
+                if let Err(error) =
+                    unsafe { SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(handle.0))) }
+                {
+                    unsafe {
+                        let _ = windows::Win32::Foundation::GlobalFree(Some(handle));
+                    }
+                    return Err(map_windows_error(error));
+                }
                 Ok(())
             })();
             unsafe { CloseClipboard().map_err(map_windows_error)? };
