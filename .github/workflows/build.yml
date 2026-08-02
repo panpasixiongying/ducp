@@ -1,0 +1,135 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ducp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-arm64:
+    name: macOS arm64 DMG
+    runs-on: macos-14
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Confirm Apple Silicon runner
+        run: test "$(uname -m)" = "arm64"
+
+      - name: Run Swift tests
+        run: swift test
+
+      - name: Build DMG
+        env:
+          DUCP_DMG_PATH: ${{ github.workspace }}/dist/ducp-macos-arm64.dmg
+        run: |
+          mkdir -p dist
+          ./scripts/build-macos-dmg.sh
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ducp-macos-arm64
+          path: dist/ducp-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-x64:
+    name: Windows x64 EXE
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable for Windows x64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Check Rust target
+        run: rustup target list --installed | Select-String -SimpleMatch 'x86_64-pc-windows-msvc'
+
+      - name: Check formatting
+        working-directory: windows/ducp-windows
+        run: cargo fmt -- --check
+
+      - name: Run Rust tests
+        working-directory: windows/ducp-windows
+        run: cargo test --all-targets
+
+      - name: Run Clippy
+        working-directory: windows/ducp-windows
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Build portable release
+        run: .\scripts\build-windows.ps1
+
+      - name: Package Windows artifact
+        run: |
+          Compress-Archive `
+            -Path dist\ducp.exe, dist\ducp.exe.sha256 `
+            -DestinationPath dist\ducp-windows-x64.zip `
+            -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ducp-windows-x64
+          path: dist/ducp-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Create GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - macos-arm64
+      - windows-x64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ducp-macos-arm64
+          path: release-assets/macos
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ducp-windows-x64
+          path: release-assets/windows
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' \
+            'ducp 双平台预构建文件 / Prebuilt artifacts:' \
+            '- macOS Apple Silicon: ducp-macos-arm64.dmg' \
+            '- Windows 10/11 x64: ducp-windows-x64.zip' \
+            '' \
+            'These files are unsigned unless signing secrets are configured.' \
+            'Use is limited to personal and noncommercial purposes under PolyForm Noncommercial 1.0.0.' \
+            'Documentation is licensed under CC BY-NC 4.0.' > release-notes.md
+          gh release create "${GITHUB_REF_NAME}" \
+            release-assets/macos/ducp-macos-arm64.dmg \
+            release-assets/windows/ducp-windows-x64.zip \
+            --verify-tag \
+            --title "ducp ${GITHUB_REF_NAME#v}" \
+            --notes-file release-notes.md

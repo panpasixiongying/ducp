@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Portable core for the ducp Windows client"
-license = "MIT"
+license-file = "../../LICENSES/POLYFORM-NONCOMMERCIAL-1.0.0.txt"
 
 [[bin]]
 name = "ducp"
