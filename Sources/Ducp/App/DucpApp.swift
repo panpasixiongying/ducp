@@ -8,7 +8,10 @@ struct DucpApp: App {
         MenuBarExtra {
             MenuBarContentView(
                 settingsStore: appDelegate.settingsStore,
-                coordinator: appDelegate.coordinator
+                coordinator: appDelegate.coordinator,
+                finderFolderActions: appDelegate.finderFolderActions,
+                clipboardHistoryStore: appDelegate.clipboardHistoryStore,
+                shortcutController: appDelegate.shortcutController
             )
         } label: {
             Image(systemName: "doc.on.doc")

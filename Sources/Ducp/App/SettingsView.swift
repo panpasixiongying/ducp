@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// 三项设置的选择器。与 `MenuBarContentView` 共享同一个 `SettingsStore` 绑定，
-/// 不展示剪贴板内容。
+/// 设置选择器。与 `MenuBarContentView` 共享同一个 `SettingsStore` 绑定，
+/// 不在视图中复制设置状态。
 @MainActor
 struct SettingsView: View {
     @ObservedObject var settingsStore: SettingsStore
+    let shortcutController: LocalShortcutController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -20,6 +21,18 @@ struct SettingsView: View {
                 Text("关键内容").tag(TextStrategy.keyContent)
                 Text("完整选区").tag(TextStrategy.entireSelection)
             }
+            Toggle("记录剪贴板历史", isOn: $settingsStore.settings.isClipboardHistoryEnabled)
+            Stepper(
+                "历史数量：\(settingsStore.settings.clipboardHistoryLimit)",
+                value: $settingsStore.settings.clipboardHistoryLimit,
+                in: 1...100
+            )
+            .disabled(!settingsStore.settings.isClipboardHistoryEnabled)
+
+            ShortcutRecordingView(
+                shortcut: $settingsStore.settings.clipboardShortcut,
+                controller: shortcutController
+            )
         }
     }
 }

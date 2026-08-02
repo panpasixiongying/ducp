@@ -5,30 +5,103 @@ import SwiftUI
 struct MenuBarContentView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var coordinator: DucpCoordinator
+    @ObservedObject var finderFolderActions: FinderFolderActions
+    @ObservedObject var clipboardHistoryStore: ClipboardHistoryStore
+    let shortcutController: LocalShortcutController
+    @State private var startIssue: DucpStartIssue?
+    @State private var isShowingHistory = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("启用 ducp", isOn: isEnabledBinding)
-                .toggleStyle(.switch)
+            if isShowingHistory {
+                ClipboardHistoryView(
+                    store: clipboardHistoryStore,
+                    onClose: { isShowingHistory = false }
+                )
+            } else {
+                Toggle("启用 ducp", isOn: isEnabledBinding)
+                    .toggleStyle(.switch)
 
-            if !coordinator.permissionsGranted {
-                Button("打开系统设置…") {
-                    coordinator.openPrivacySettings()
+                if let startIssue {
+                    Text(startIssue.message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-            }
 
-            Divider()
+                if !coordinator.permissionsGranted {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(coordinator.permissionStatus.accessibilityMessage)
+                        Text(coordinator.permissionStatus.inputMonitoringMessage)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-            SettingsView(settingsStore: settingsStore)
+                    Button("打开系统设置…") {
+                        coordinator.openPrivacySettings()
+                    }
+                }
 
-            Divider()
+                Divider()
 
-            Button("退出 ducp") {
-                NSApplication.shared.terminate(nil)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Finder 操作")
+                        .font(.headline)
+
+                    HStack(spacing: 8) {
+                        Button("在终端打开") {
+                            Task {
+                                await finderFolderActions.openTerminal()
+                            }
+                        }
+                        .disabled(finderFolderActions.currentFolderURL == nil)
+
+                        Button("复制文件夹路径") {
+                            finderFolderActions.copyPath()
+                        }
+                        .disabled(finderFolderActions.currentFolderURL == nil)
+                    }
+
+                    if let message = finderFolderActions.message {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button("剪贴板历史") {
+                    isShowingHistory.toggle()
+                }
+
+                Divider()
+
+                SettingsView(
+                    settingsStore: settingsStore,
+                    shortcutController: shortcutController
+                )
+
+                Divider()
+
+                Button("退出 ducp") {
+                    NSApplication.shared.terminate(nil)
+                }
             }
         }
         .padding(12)
-        .frame(width: 260)
+        .frame(width: 320)
+        .onAppear {
+            finderFolderActions.refresh()
+            shortcutController.start(shortcut: settingsStore.settings.clipboardShortcut) {
+                isShowingHistory = true
+            }
+        }
+        .onDisappear {
+            shortcutController.stop()
+        }
+        .onChange(of: settingsStore.settings.clipboardShortcut) { _, shortcut in
+            shortcutController.start(shortcut: shortcut) {
+                isShowingHistory = true
+            }
+        }
     }
 
     /// 切换控件以持久化设置为单一事实来源：协调器在启停成功/失败、tap 被禁用、
@@ -39,12 +112,19 @@ struct MenuBarContentView: View {
             get: { settingsStore.settings.isEnabled },
             set: { newValue in
                 if newValue {
+                    startIssue = nil
                     do {
                         try coordinator.setEnabled(true)
                     } catch {
-                        // 权限未全部授予或会话不安全：协调器已把 isEnabled 写回 false。
+                        // 协调器已把 isEnabled 写回 false；保留具体原因，避免开关静默回弹。
+                        let issue = DucpStartIssue(error: error)
+                        startIssue = issue
+                        if issue == .missingPermission {
+                            coordinator.openPrivacySettings()
+                        }
                     }
                 } else {
+                    startIssue = nil
                     try? coordinator.setEnabled(false)
                 }
             }

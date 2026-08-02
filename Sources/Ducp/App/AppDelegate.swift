@@ -8,8 +8,13 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let settingsStore: SettingsStore
     let coordinator: DucpCoordinator
+    let finderFolderActions: FinderFolderActions
+    let clipboardHistoryStore: ClipboardHistoryStore
+    let shortcutController: LocalShortcutController
     private var confirmationPanel: NSPanel?
     private var cancellables = Set<AnyCancellable>()
+    private var historyLifecycleStarted = false
+    private var lastHistoryLimit: Int?
 
     override init() {
         let store = SettingsStore()
@@ -47,6 +52,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             eligibility: eligibility,
             permit: permit
         )
+        finderFolderActions = FinderFolderActions(
+            provider: MacFinderFolderProvider(),
+            terminal: MacTerminalOpener(),
+            pathWriter: MacPathClipboardWriter()
+        )
+        clipboardHistoryStore = ClipboardHistoryStore(
+            clipboard: SystemPasteboardClient(),
+            limit: store.settings.clipboardHistoryLimit
+        )
+        shortcutController = LocalShortcutController()
         super.init()
     }
 
@@ -69,6 +84,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             .store(in: &cancellables)
+
+        settingsStore.$settings
+            .sink { [weak self] settings in
+                guard let self, self.historyLifecycleStarted else { return }
+                self.applyClipboardHistorySettings(settings)
+            }
+            .store(in: &cancellables)
+
+        applyClipboardHistorySettings(settingsStore.settings)
+        historyLifecycleStarted = true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        clipboardHistoryStore.stop()
+        shortcutController.stop()
+    }
+
+    private func applyClipboardHistorySettings(_ settings: DucpSettings) {
+        if lastHistoryLimit != settings.clipboardHistoryLimit {
+            clipboardHistoryStore.setLimit(settings.clipboardHistoryLimit)
+            lastHistoryLimit = settings.clipboardHistoryLimit
+        }
+
+        if settings.isClipboardHistoryEnabled {
+            if !clipboardHistoryStore.isRunning {
+                clipboardHistoryStore.start()
+            }
+        } else {
+            clipboardHistoryStore.stop()
+        }
     }
 
     // MARK: - 确认面板
