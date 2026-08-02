@@ -210,7 +210,7 @@ impl DucpController {
     }
 
     pub fn handle_mouse_event(&mut self, event: MouseEvent) -> bool {
-        if !self.enabled || event.injected || !self.security.is_eligible() {
+        if !self.enabled || event.injected {
             return false;
         }
         let outcome = self
@@ -316,7 +316,13 @@ impl DucpController {
                 true
             }
             GestureOutcome::SuppressAndShowConfirmation => {
+                if !self.security.is_eligible() {
+                    self.gesture.reset();
+                    self.gesture_state = GestureState::idle();
+                    return false;
+                }
                 self.pending_confirmation = true;
+                self.gesture_state.begin_confirmation();
                 true
             }
         }
