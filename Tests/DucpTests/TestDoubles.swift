@@ -7,6 +7,7 @@ final class FakeClipboard: ClipboardClient {
     var payloadKind: ClipboardPayloadKind
     var text: String?
     private(set) var replacedText: String?
+    private(set) var writtenPlainText: String?
 
     init(changeCount: Int, payloadKind: ClipboardPayloadKind, text: String?) {
         self.changeCount = changeCount
@@ -16,6 +17,11 @@ final class FakeClipboard: ClipboardClient {
 
     var canReplaceTextRepresentations: Bool { payloadKind == .textOnly }
     func plainText() -> String? { text }
+    func writePlainText(_ text: String) {
+        writtenPlainText = text
+        self.text = text
+        changeCount += 1
+    }
     @discardableResult
     func replaceTextRepresentations(with text: String) -> Bool {
         // 与 SystemPasteboardClient 的 fail-closed 语义一致：非文本载荷绝不改写。

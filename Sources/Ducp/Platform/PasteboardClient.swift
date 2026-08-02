@@ -97,8 +97,15 @@ protocol ClipboardClient: AnyObject {
     var payloadKind: ClipboardPayloadKind { get }
     var canReplaceTextRepresentations: Bool { get }
     func plainText() -> String?
+    func writePlainText(_ text: String)
     @discardableResult
     func replaceTextRepresentations(with text: String) -> Bool
+}
+
+extension ClipboardClient {
+    func writePlainText(_ text: String) {
+        fatalError("ClipboardClient conformer must implement writePlainText(_:)")
+    }
 }
 
 /// `NSPasteboard.general`（或注入的粘贴板）的只读/可替换文字适配器。
@@ -128,6 +135,11 @@ final class SystemPasteboardClient: ClipboardClient {
 
     func plainText() -> String? {
         pasteboard.string(forType: .string)
+    }
+
+    func writePlainText(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     @discardableResult
