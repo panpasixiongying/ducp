@@ -1,4 +1,6 @@
-use ducp_windows::app::{AppState, LocalKeyEvent, LocalShortcutHandler};
+use ducp_windows::app::{
+    AppState, LocalKeyEvent, LocalShortcutHandler, ABOUT_COMMAND_ID, EXIT_COMMAND_ID,
+};
 use ducp_windows::platform::{
     ClipboardClient, ClipboardListener, ExplorerFolderClient, InputPoster, MouseHook, PathWriter,
     PlatformError, ProcessLauncher, TerminalLauncher,
@@ -80,6 +82,13 @@ struct AppStateTestContext {
     explorer: Arc<Mutex<usize>>,
     local_shortcut_handler: Arc<Mutex<LocalShortcutState>>,
     clipboard: Arc<Mutex<Option<String>>>,
+}
+
+#[test]
+fn about_command_has_a_dedicated_id_before_exit() {
+    assert_ne!(ABOUT_COMMAND_ID, EXIT_COMMAND_ID);
+    assert_eq!(ABOUT_COMMAND_ID, 112);
+    assert_eq!(EXIT_COMMAND_ID, 113);
 }
 
 impl AppStateTestContext {

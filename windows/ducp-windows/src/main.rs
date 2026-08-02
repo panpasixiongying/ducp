@@ -12,6 +12,7 @@ fn main() {
 fn run() -> Result<(), ducp_windows::PlatformError> {
     use std::sync::{Arc, Mutex};
 
+    use ducp_windows::app::about_window::AboutWindow;
     use ducp_windows::app::history_window::{HistoryEvent, HistoryWindow};
     use ducp_windows::app::popup_window::{PopupEvent, PopupWindow};
     use ducp_windows::app::{AppState, NoopLocalShortcutHandler};
@@ -21,6 +22,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
     };
     use ducp_windows::{
         DucpController, PasteAction, PasteTrigger, Settings, SettingsStore, TextStrategy,
+        EXIT_COMMAND_ID,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, PostQuitMessage, TranslateMessage, MSG,
@@ -77,6 +79,8 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
         },
     ))?));
 
+    let about = AboutWindow::new()?;
+
     let popup_app = Arc::clone(&app);
     let popup_history = Arc::clone(&history);
     let popup = PopupWindow::new(Box::new(move |event| {
@@ -84,6 +88,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             return;
         };
         match event {
+            PopupEvent::About => about.show(),
             PopupEvent::TrayActivate => {
                 let _ = app.open_menu();
             }
@@ -153,7 +158,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
                     history.show_items(app.history_items());
                 }
             }
-            PopupEvent::Command(112) => {
+            PopupEvent::Command(EXIT_COMMAND_ID) => {
                 app.shutdown();
                 unsafe { PostQuitMessage(0) };
             }

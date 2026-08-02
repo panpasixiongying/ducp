@@ -8,13 +8,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCCREATE, WM_SYSKEYDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
-use super::app_state::LocalKeyEvent;
+use super::app_state::{LocalKeyEvent, ABOUT_COMMAND_ID, EXIT_COMMAND_ID};
 use crate::Modifiers;
 
 pub const TRAY_CALLBACK_MESSAGE: u32 = 0x8001;
 
 #[derive(Clone, Debug)]
 pub enum PopupEvent {
+    About,
     Activate(bool),
     Close,
     Command(u16),
@@ -117,7 +118,14 @@ unsafe extern "system" fn window_proc(
                 }
                 Some(PopupEvent::Close)
             }
-            WM_COMMAND => Some(PopupEvent::Command((wparam.0 & 0xffff) as u16)),
+            WM_COMMAND => {
+                let command = (wparam.0 & 0xffff) as u16;
+                if command == ABOUT_COMMAND_ID {
+                    Some(PopupEvent::About)
+                } else {
+                    Some(PopupEvent::Command(command))
+                }
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => Some(PopupEvent::Key(key_event(wparam.0 as u16))),
             TRAY_CALLBACK_MESSAGE if lparam.0 as u32 == 0x0202 => {
                 unsafe {
@@ -136,7 +144,7 @@ unsafe extern "system" fn window_proc(
 }
 
 fn create_controls(hwnd: HWND) {
-    const CONTROLS: [(&str, u16); 13] = [
+    const CONTROLS: [(&str, u16); 14] = [
         ("启用 ducp", 100),
         ("下一次双击", 101),
         ("Shift + 双击", 102),
@@ -149,7 +157,8 @@ fn create_controls(hwnd: HWND) {
         ("复制文件夹路径", 109),
         ("在此处打开终端", 110),
         ("查看历史", 111),
-        ("退出", 112),
+        ("关于 ducp", ABOUT_COMMAND_ID),
+        ("退出", EXIT_COMMAND_ID),
     ];
     for (index, (label, id)) in CONTROLS.iter().enumerate() {
         let text = wide(label);

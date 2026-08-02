@@ -10,6 +10,7 @@ struct MenuBarContentView: View {
     let shortcutController: LocalShortcutController
     @State private var startIssue: DucpStartIssue?
     @State private var isShowingHistory = false
+    @State private var isShowingAbout = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,6 +19,8 @@ struct MenuBarContentView: View {
                     store: clipboardHistoryStore,
                     onClose: { isShowingHistory = false }
                 )
+            } else if isShowingAbout {
+                AboutView(onClose: { isShowingAbout = false })
             } else {
                 Toggle("启用 ducp", isOn: isEnabledBinding)
                     .toggleStyle(.switch)
@@ -80,6 +83,10 @@ struct MenuBarContentView: View {
                 )
 
                 Divider()
+
+                Button("关于 ducp") {
+                    isShowingAbout = true
+                }
 
                 Button("退出 ducp") {
                     NSApplication.shared.terminate(nil)

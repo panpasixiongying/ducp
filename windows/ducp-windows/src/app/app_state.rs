@@ -5,6 +5,9 @@ use crate::{
     ProcessLauncher, Settings, SettingsStore, Shortcut,
 };
 
+pub const ABOUT_COMMAND_ID: u16 = 112;
+pub const EXIT_COMMAND_ID: u16 = 113;
+
 /// A key event delivered by the popup window while it owns keyboard focus.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalKeyEvent {

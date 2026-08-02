@@ -9,3 +9,21 @@ enum ProductMetadata {
     static let codeLicense = "PolyForm Noncommercial 1.0.0"
     static let documentationLicense = "CC BY-NC 4.0"
 }
+
+struct AboutPresentation: Equatable {
+    let title: String
+    let versionText: String
+    let authorText: String
+    let repositoryURL: URL
+    let codeLicenseText: String
+    let documentationLicenseText: String
+
+    static let current = AboutPresentation(
+        title: ProductMetadata.name,
+        versionText: "版本 \(ProductMetadata.version)",
+        authorText: "作者：\(ProductMetadata.author)",
+        repositoryURL: ProductMetadata.repositoryURL,
+        codeLicenseText: "源代码：\(ProductMetadata.codeLicense)",
+        documentationLicenseText: "文档：\(ProductMetadata.documentationLicense)"
+    )
+}
