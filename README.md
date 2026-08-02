@@ -2,13 +2,14 @@
 
 `ducp` 是面向 macOS 14+ 的原生菜单栏复制工具。拖拽选中文字后，它通过来源应用的标准 `Cmd+C` 自动复制；随后可用“下一次双击”或 `Shift` + 双击把当前剪贴板内容粘贴到目标应用。
 
-第一版不使用 AI、网络、遥测、剪贴板历史，也不会把复制内容写入磁盘或偏好设置。Windows 客户端尚未实现。
+第一版不使用 AI、网络、遥测，也不会把复制内容写入磁盘或偏好设置；可选的剪贴板历史只保存在内存中。Windows 客户端尚未实现。
 
 ## 运行前提
 
 - macOS 14 或更高版本。
 - 完整 Xcode。此仓库已用 Xcode 26.6 验证。
-- 运行构建产物后，在“系统设置 > 隐私与安全性”中为该构建产物授予“辅助功能”和“输入监控”两项权限。
+- 必须通过 `.app` 包启动，macOS 才能把隐私权限归属到 `ducp`，不要直接运行 `.build/release/Ducp`。
+- 在“系统设置 > 隐私与安全性”中为 `Ducp.app` 授予“辅助功能”和“输入监控”两项权限。
 
 两项权限没有全部授予时，`ducp` 不会安装全局监听或生成复制、粘贴键盘事件。
 
@@ -16,11 +17,32 @@
 
 ```sh
 swift test
-swift build -c release
-./.build/release/Ducp
+./scripts/build-macos-app.sh
+open .build/release/Ducp.app
 ```
 
 应用启动后不显示 Dock 图标。通过菜单栏打开的界面可切换启用状态、粘贴触发方式、粘贴动作和文本策略。
+
+`scripts/build-macos-app.sh` 会先构建 release 可执行文件，再创建带有 `CFBundleIdentifier=com.ducp.app` 和 `LSUIElement` 的 `Ducp.app`。默认优先使用本机的 `ducp Local Signing` 身份，没有该身份时才使用 ad-hoc 签名。
+
+## 构建 DMG
+
+```sh
+./scripts/build-macos-dmg.sh
+open .build/release/ducp-0.1.0-macos-arm64.dmg
+```
+
+脚本会把 `ducp.app` 和 `/Applications` 快捷方式放进 DMG，输出文件位于 `.build/release/`，架构后缀会根据实际构建结果自动生成。打开 DMG 后将 `ducp.app` 拖到 `Applications`，再首次启动并按提示授予“辅助功能”和“输入监控”权限。
+
+本机签名或 ad-hoc 签名只适合当前 Mac 的测试，不能作为公开分发签名。向其他用户分发时，需要 Apple Developer 账号、`Developer ID Application` 证书和公证配置，例如：
+
+```sh
+export DUCP_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)'
+export DUCP_NOTARY_PROFILE='ducp-notary'
+DUCP_NOTARIZE=1 ./scripts/build-macos-dmg.sh
+```
+
+正式签名会自动启用 hardened runtime 和可信时间戳；`DUCP_NOTARIZE=1` 会使用 `xcrun notarytool` 提交 DMG，并将公证票据 stapling 到 DMG。DMG 无法替每台 Mac 自动授予隐私权限，其他用户仍需在各自的系统设置中允许 `ducp`。
 
 ## 使用方式
 
@@ -29,6 +51,22 @@ swift build -c release
 - “Shift + 双击”模式不依赖此前复制，按住 `Shift` 双击即可尝试粘贴。
 - 粘贴动作可选“立即粘贴”或“确认粘贴”。确认模式只会在点击“粘贴”后发送 `Cmd+V`。
 - 文本策略可选“关键内容”或“完整选区”。关键内容仅对纯文本按本地确定性规则提取 URL、键值、邮箱、电话、代码块、列表和表格值；包含文件、图片、PDF、附件或未知格式的剪贴板绝不改写。
+
+## Finder 操作
+
+在 Finder 中打开目标文件夹后，打开 ducp 菜单栏窗口，使用“Finder 操作”区域的两个按钮：
+
+- **在终端打开**：在系统 Terminal 中打开当前 Finder 窗口所在的文件夹。
+- **复制文件夹路径**：把当前 Finder 窗口所在文件夹的 POSIX 路径复制到系统剪贴板。
+
+菜单打开时会读取一次 Finder 状态：只有 Finder 是最前方应用且存在打开的窗口时，两个按钮才可用。ducp 通过 AppleScript 只读取最前面 Finder 窗口的当前文件夹；第一次使用任一按钮时，macOS 可能在“系统设置 > 隐私与安全性 > 自动化”中请求允许 `ducp` 控制 Finder。拒绝后按钮会停用并显示提示，需要在系统设置中允许后才能恢复。
+
+## 剪贴板历史
+
+- 默认关闭；开启后仅把剪贴板中的纯文本记录在内存中，默认保留 20 条，可在 1–100 之间调整。
+- 默认快捷键为 `Option+V`，仅在 ducp 菜单栏窗口打开时生效；点击历史行会立即把该项复制到系统剪贴板，并关闭历史面板。
+- 图片、文件、附件和空剪贴板内容不会进入历史。
+- 关闭该功能、退出 ducp 或重启后，历史会被清空；开关与数量设置会持久化，剪贴板内容始终只保存在内存中，不会写入磁盘或偏好设置。
 
 ## 安全边界
 
@@ -41,7 +79,8 @@ swift build -c release
 
 2026-08-02 在 Xcode 26.6 环境完成：
 
-- `swift test`：179 个 XCTest，0 失败。
+- `swift test`：186 个 XCTest，0 失败。
 - `swift build -c release`：成功。
+- `./scripts/build-macos-dmg.sh`：成功生成并通过 `hdiutil verify` 校验本机测试 DMG。
 
 仍需在已授权的本机构建产物上完成手工验收：TextEdit、Safari、Finder、Preview 的选中与粘贴，两种双击触发方式、确认粘贴、完整选区与关键内容策略、密码框、安全输入、权限撤销、60 秒超时和多显示器确认控件位置。
