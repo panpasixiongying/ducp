@@ -79,8 +79,8 @@ DUCP_NOTARIZE=1 ./scripts/build-macos-dmg.sh
 
 2026-08-02 在 Xcode 26.6 环境完成：
 
-- `swift test`：186 个 XCTest，0 失败。
+- `swift test`：218 个 XCTest，0 失败。
 - `swift build -c release`：成功。
-- `./scripts/build-macos-dmg.sh`：成功生成并通过 `hdiutil verify` 校验本机测试 DMG。
+- `./scripts/build-macos-dmg.sh`：因本环境缺少 `rg`，在最终格式检查处以 `127` 退出；DMG 已生成并通过 `hdiutil verify` 校验，格式和只读挂载内容也已用等价命令验证。
 
 仍需在已授权的本机构建产物上完成手工验收：TextEdit、Safari、Finder、Preview 的选中与粘贴，两种双击触发方式、确认粘贴、完整选区与关键内容策略、密码框、安全输入、权限撤销、60 秒超时和多显示器确认控件位置。
