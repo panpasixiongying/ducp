@@ -17,6 +17,7 @@ pub struct MouseEvent {
     pub x: i32,
     pub y: i32,
     pub modifiers: Modifiers,
+    pub injected: bool,
 }
 
 impl MouseEvent {
@@ -27,6 +28,7 @@ impl MouseEvent {
             x,
             y,
             modifiers,
+            injected: false,
         }
     }
 
@@ -37,6 +39,7 @@ impl MouseEvent {
             x,
             y,
             modifiers,
+            injected: false,
         }
     }
 
@@ -47,7 +50,13 @@ impl MouseEvent {
             x,
             y,
             modifiers,
+            injected: false,
         }
+    }
+
+    pub const fn injected(mut self) -> Self {
+        self.injected = true;
+        self
     }
 }
 

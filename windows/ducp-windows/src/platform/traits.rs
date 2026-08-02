@@ -39,6 +39,19 @@ pub trait ClipboardListener {
     fn stop(&mut self);
 }
 
+pub trait MouseHook: Send {
+    fn start(
+        &mut self,
+        callback: Box<dyn FnMut(crate::MouseEvent) -> bool + Send>,
+    ) -> Result<(), PlatformError>;
+    fn stop(&mut self);
+    fn is_running(&self) -> bool;
+}
+
+pub trait SecurityGate: Send {
+    fn is_eligible(&self) -> bool;
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlatformEvent {
     ClipboardChanged,

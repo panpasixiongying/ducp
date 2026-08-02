@@ -2,6 +2,7 @@
 
 pub mod core {
     pub mod clipboard_history;
+    pub mod controller;
     pub mod gesture_classifier;
     pub mod key_content_extractor;
     pub mod settings;
@@ -11,10 +12,12 @@ pub mod core {
 pub mod platform;
 
 pub use platform::{
-    ClipboardClient, ClipboardListener, InjectedEventTag, InputPoster, PlatformError, PlatformEvent,
+    ClipboardClient, ClipboardListener, InjectedEventTag, InputPoster, MouseHook, PlatformError,
+    PlatformEvent, SecurityGate,
 };
 
 pub use core::clipboard_history::ClipboardHistory;
+pub use core::controller::{DoubleClickEvent, DucpController, COPY_WAIT_TIMEOUT};
 pub use core::gesture_classifier::{
     GestureClassifier, GestureOutcome, GestureState, MouseEvent, MouseEventKind,
 };
