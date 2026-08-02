@@ -80,7 +80,7 @@ impl HistoryWindow {
                     380,
                     26,
                     Some(self.hwnd),
-                    Some(HMENU((200 + index) as usize as *mut std::ffi::c_void)),
+                    Some(HMENU((200 + index) as *mut std::ffi::c_void)),
                     None,
                     None,
                 )
@@ -136,7 +136,7 @@ unsafe extern "system" fn window_proc(
                 Some(HistoryEvent::Close)
             }
             WM_COMMAND => {
-                let id = (wparam.0 & 0xffff) as usize;
+                let id = wparam.0 & 0xffff;
                 (200..210)
                     .contains(&id)
                     .then_some(HistoryEvent::Select(id - 200))

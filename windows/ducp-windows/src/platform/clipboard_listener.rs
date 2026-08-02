@@ -18,18 +18,13 @@ mod win32 {
     use super::super::message_window::MessageWindow;
     use super::super::traits::{ClipboardClient, ClipboardListener, PlatformError};
 
+    #[derive(Default)]
     pub struct Win32ClipboardClient {
         owner: Option<windows::Win32::Foundation::HWND>,
     }
 
     // HWND is an opaque process handle; the clipboard calls do not borrow or mutate it.
     unsafe impl Send for Win32ClipboardClient {}
-
-    impl Default for Win32ClipboardClient {
-        fn default() -> Self {
-            Self { owner: None }
-        }
-    }
 
     impl Win32ClipboardClient {
         pub fn with_owner(owner: windows::Win32::Foundation::HWND) -> Self {
@@ -138,18 +133,10 @@ mod win32 {
         }
     }
 
+    #[derive(Default)]
     pub struct Win32ClipboardListener {
         window: Option<MessageWindow>,
         baseline_sequence: Option<u32>,
-    }
-
-    impl Default for Win32ClipboardListener {
-        fn default() -> Self {
-            Self {
-                window: None,
-                baseline_sequence: None,
-            }
-        }
     }
 
     impl Win32ClipboardListener {

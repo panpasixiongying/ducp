@@ -78,7 +78,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_COMMAND => {
-            let command = (wparam.0 & 0xffff) as usize;
+            let command = wparam.0 & 0xffff;
             match command {
                 REPOSITORY_BUTTON_ID => open_repository(),
                 CLOSE_BUTTON_ID => unsafe {

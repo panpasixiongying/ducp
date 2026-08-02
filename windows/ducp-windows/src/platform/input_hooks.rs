@@ -12,21 +12,17 @@ mod win32 {
     use super::super::traits::{InjectedEventTag, MouseHook, PlatformError};
     use crate::{Modifiers, MouseEvent, MouseEventKind};
 
-    static CALLBACK: OnceLock<Mutex<Option<Box<dyn FnMut(MouseEvent) -> bool + Send>>>> =
-        OnceLock::new();
+    type MouseCallback = Box<dyn FnMut(MouseEvent) -> bool + Send>;
 
+    static CALLBACK: OnceLock<Mutex<Option<MouseCallback>>> = OnceLock::new();
+
+    #[derive(Default)]
     pub struct Win32MouseHook {
         handle: Option<HHOOK>,
     }
 
     // The hook handle is an opaque process resource and is only touched while holding &mut self.
     unsafe impl Send for Win32MouseHook {}
-
-    impl Default for Win32MouseHook {
-        fn default() -> Self {
-            Self { handle: None }
-        }
-    }
 
     impl MouseHook for Win32MouseHook {
         fn start(
