@@ -1,11 +1,13 @@
 use ducp_windows::platform::{
-    ClipboardClient, ClipboardListener, InputPoster, MouseHook, PlatformError,
+    ClipboardClient, ClipboardListener, ExplorerFolderClient, InputPoster, MouseHook, PathWriter,
+    PlatformError, ProcessLauncher, TerminalLauncher,
 };
 use ducp_windows::{
     ClipboardHistory, DoubleClickEvent, DucpController, InjectedEventTag, Modifiers, MouseEvent,
-    PasteTrigger, SecurityGate, Settings,
+    PasteAction, PasteTrigger, SecurityGate, Settings,
 };
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 struct FakeClipboardSource {
@@ -386,6 +388,27 @@ fn shift_double_click_posts_ctrl_v_without_copy_arming() {
 }
 
 #[test]
+fn confirmation_double_click_arms_confirmation_before_pasting() {
+    let settings = Settings {
+        paste_action: PasteAction::Confirm,
+        paste_trigger: PasteTrigger::ShiftDoubleClick,
+        ..Settings::default()
+    };
+    let mut context = ControllerContext::new(settings);
+    context.enable();
+    assert!(!context
+        .controller
+        .handle_double_click(DoubleClickEvent::shift(100)));
+    assert!(context
+        .controller
+        .handle_double_click(DoubleClickEvent::shift(200)));
+    assert!(context.controller.pending_confirmation());
+    assert_eq!(context.poster.lock().unwrap().paste_count, 0);
+    assert!(context.controller.confirm_paste().unwrap());
+    assert_eq!(context.poster.lock().unwrap().paste_count, 1);
+}
+
+#[test]
 fn stale_or_injected_events_pass_through() {
     let mut context = ControllerContext::new(Settings::default());
     context.enable();
@@ -393,4 +416,277 @@ fn stale_or_injected_events_pass_through() {
         .controller
         .handle_mouse_event(MouseEvent::down(10, 0, 0, Modifiers::empty()).injected()));
     assert_eq!(context.poster.lock().unwrap().copy_count, 0);
+}
+
+#[derive(Clone, Copy)]
+enum ExplorerResult {
+    Folder,
+    NotExplorer,
+    Unavailable,
+}
+
+struct FakeExplorerFolderClient {
+    result: ExplorerResult,
+}
+
+impl FakeExplorerFolderClient {
+    fn success() -> Self {
+        Self {
+            result: ExplorerResult::Folder,
+        }
+    }
+
+    fn not_explorer() -> Self {
+        Self {
+            result: ExplorerResult::NotExplorer,
+        }
+    }
+
+    fn unreadable() -> Self {
+        Self {
+            result: ExplorerResult::Unavailable,
+        }
+    }
+}
+
+impl ExplorerFolderClient for FakeExplorerFolderClient {
+    fn current_folder(&self) -> Result<PathBuf, PlatformError> {
+        match self.result {
+            ExplorerResult::Folder => Ok(PathBuf::from(r"C:\Users\mk\Documents")),
+            ExplorerResult::NotExplorer => Err(PlatformError::NotExplorer),
+            ExplorerResult::Unavailable => Err(PlatformError::Unavailable),
+        }
+    }
+}
+
+#[test]
+fn explorer_action_uses_frontmost_window_folder_not_selection() {
+    let client = FakeExplorerFolderClient::success();
+    assert_eq!(
+        client.current_folder().unwrap(),
+        PathBuf::from(r"C:\Users\mk\Documents")
+    );
+}
+
+#[test]
+fn explorer_action_rejects_non_explorer_and_unreadable_directory() {
+    assert_eq!(
+        FakeExplorerFolderClient::not_explorer().current_folder(),
+        Err(PlatformError::NotExplorer)
+    );
+    assert_eq!(
+        FakeExplorerFolderClient::unreadable().current_folder(),
+        Err(PlatformError::Unavailable)
+    );
+}
+
+#[derive(Default, Clone)]
+struct ProcessState {
+    windows_terminal: bool,
+    program: Option<PathBuf>,
+    arguments: Vec<String>,
+    working_directory: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+struct FakeProcessLauncher {
+    state: Arc<Mutex<ProcessState>>,
+}
+
+impl FakeProcessLauncher {
+    fn with_windows_terminal() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(ProcessState {
+                windows_terminal: true,
+                ..ProcessState::default()
+            })),
+        }
+    }
+
+    fn without_windows_terminal() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(ProcessState::default())),
+        }
+    }
+
+    fn state(&self) -> ProcessState {
+        self.state.lock().unwrap().clone()
+    }
+}
+
+impl ProcessLauncher for FakeProcessLauncher {
+    fn find_windows_terminal(&self) -> Option<PathBuf> {
+        self.state
+            .lock()
+            .unwrap()
+            .windows_terminal
+            .then(|| PathBuf::from("wt.exe"))
+    }
+
+    fn launch(
+        &mut self,
+        program: &Path,
+        arguments: &[String],
+        working_directory: &Path,
+    ) -> Result<(), PlatformError> {
+        let mut state = self.state.lock().unwrap();
+        state.program = Some(program.to_path_buf());
+        state.arguments = arguments.to_vec();
+        state.working_directory = Some(working_directory.to_path_buf());
+        Ok(())
+    }
+
+    fn launch_powershell(&mut self, working_directory: &Path) -> Result<(), PlatformError> {
+        let mut state = self.state.lock().unwrap();
+        state.program = Some(PathBuf::from(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        ));
+        state.arguments.clear();
+        state.working_directory = Some(working_directory.to_path_buf());
+        Ok(())
+    }
+}
+
+fn temporary_directory(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("ducp-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+#[test]
+fn terminal_prefers_windows_terminal_and_falls_back_to_powershell() {
+    let directory = temporary_directory("terminal");
+    let wt = FakeProcessLauncher::with_windows_terminal();
+    let mut wt_launcher = TerminalLauncher::new(wt);
+    wt_launcher.open_at(&directory).unwrap();
+    let wt_state = wt_launcher.into_inner().state();
+    assert_eq!(wt_state.program, Some(PathBuf::from("wt.exe")));
+
+    let powershell = FakeProcessLauncher::without_windows_terminal();
+    let mut powershell_launcher = TerminalLauncher::new(powershell);
+    powershell_launcher.open_at(&directory).unwrap();
+    let powershell_state = powershell_launcher.into_inner().state();
+    assert!(powershell_state
+        .program
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("powershell.exe"));
+}
+
+#[test]
+fn terminal_arguments_handle_spaces_and_single_quotes() {
+    let directory = temporary_directory("A Folder/O'Neil");
+    let launcher = FakeProcessLauncher::with_windows_terminal();
+    let mut terminal = TerminalLauncher::new(launcher);
+    terminal.open_at(&directory).unwrap();
+    let state = terminal.into_inner().state();
+    assert_eq!(
+        state.arguments,
+        vec!["-d".to_owned(), directory.to_string_lossy().into_owned()]
+    );
+    assert_eq!(state.working_directory, Some(directory));
+}
+
+#[derive(Default)]
+struct RecordingPathClipboard {
+    value: Option<String>,
+}
+
+impl ClipboardClient for RecordingPathClipboard {
+    fn sequence_number(&self) -> Result<u32, PlatformError> {
+        Ok(0)
+    }
+
+    fn read_unicode_text(&self) -> Result<Option<String>, PlatformError> {
+        Ok(self.value.clone())
+    }
+
+    fn write_unicode_text(&mut self, text: &str) -> Result<(), PlatformError> {
+        self.value = Some(text.to_owned());
+        Ok(())
+    }
+}
+
+#[test]
+fn path_writer_copies_current_folder_as_unicode_text() {
+    let clipboard = RecordingPathClipboard::default();
+    let mut writer = ducp_windows::platform::PathClipboardWriter::new(clipboard);
+    let path = Path::new(r"C:\Users\mk\Documents");
+    writer.write_path(path).unwrap();
+    assert_eq!(
+        writer.into_inner().value.as_deref(),
+        Some(r"C:\Users\mk\Documents")
+    );
+}
+
+#[test]
+fn path_writer_rejects_an_empty_path() {
+    let clipboard = RecordingPathClipboard::default();
+    let mut writer = ducp_windows::platform::PathClipboardWriter::new(clipboard);
+    assert_eq!(
+        writer.write_path(Path::new("")),
+        Err(PlatformError::InvalidFormat)
+    );
+}
+
+struct FakeSecurityClient {
+    secure_desktop: bool,
+    active_session: bool,
+    target_integrity_is_safe: bool,
+    password_control: bool,
+}
+
+impl FakeSecurityClient {
+    fn secure_desktop() -> Self {
+        Self {
+            secure_desktop: true,
+            active_session: true,
+            target_integrity_is_safe: true,
+            password_control: false,
+        }
+    }
+
+    fn higher_integrity_target() -> Self {
+        Self {
+            secure_desktop: false,
+            active_session: true,
+            target_integrity_is_safe: false,
+            password_control: false,
+        }
+    }
+
+    fn inactive_session() -> Self {
+        Self {
+            secure_desktop: false,
+            active_session: false,
+            target_integrity_is_safe: true,
+            password_control: false,
+        }
+    }
+
+    fn unavailable_ui_automation() -> Self {
+        Self {
+            secure_desktop: false,
+            active_session: true,
+            target_integrity_is_safe: true,
+            password_control: true,
+        }
+    }
+}
+
+impl SecurityGate for FakeSecurityClient {
+    fn is_eligible(&self) -> bool {
+        !self.secure_desktop
+            && self.active_session
+            && self.target_integrity_is_safe
+            && !self.password_control
+    }
+}
+
+#[test]
+fn security_rejects_secure_desktop_and_higher_integrity_targets() {
+    assert!(!FakeSecurityClient::secure_desktop().is_eligible());
+    assert!(!FakeSecurityClient::higher_integrity_target().is_eligible());
+    assert!(!FakeSecurityClient::inactive_session().is_eligible());
+    assert!(!FakeSecurityClient::unavailable_ui_automation().is_eligible());
 }

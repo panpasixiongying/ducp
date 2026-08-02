@@ -12,8 +12,9 @@ pub mod core {
 pub mod platform;
 
 pub use platform::{
-    ClipboardClient, ClipboardListener, InjectedEventTag, InputPoster, MouseHook, PlatformError,
-    PlatformEvent, SecurityGate,
+    ClipboardClient, ClipboardListener, ExplorerFolderClient, InjectedEventTag, InputPoster,
+    MouseHook, PathWriter, PlatformError, PlatformEvent, ProcessLauncher, SecurityClient,
+    SecurityGate,
 };
 
 pub use core::clipboard_history::ClipboardHistory;
