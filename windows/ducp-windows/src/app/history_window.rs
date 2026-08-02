@@ -1,9 +1,9 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, HideWindow, RegisterClassW,
-    SetWindowLongPtrW, ShowWindow, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, HMENU, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_NCCREATE, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetDlgItem, GetWindowLongPtrW, RegisterClassW,
+    SetWindowLongPtrW, ShowWindow, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, HMENU, SW_HIDE,
+    SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_NCCREATE, WNDCLASSW,
     WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
@@ -39,7 +39,7 @@ impl HistoryWindow {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 PCWSTR(class_name.as_ptr()),
-                PCWSTR(wide("Clipboard history").as_ptr()),
+                PCWSTR(wide("剪贴板历史").as_ptr()),
                 WS_OVERLAPPEDWINDOW & !WS_VISIBLE,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -60,9 +60,8 @@ impl HistoryWindow {
 
     pub fn show_items(&self, items: &[String]) {
         for id in 200..210 {
-            let child =
-                unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItem(self.hwnd, id) };
-            if !child.0.is_null() {
+            let child = unsafe { GetDlgItem(Some(self.hwnd), id) }.ok();
+            if let Some(child) = child.filter(|child| !child.0.is_null()) {
                 unsafe {
                     let _ = DestroyWindow(child);
                 }
@@ -81,13 +80,15 @@ impl HistoryWindow {
                     380,
                     26,
                     Some(self.hwnd),
-                    Some(HMENU((200 + index) as isize)),
+                    Some(HMENU((200 + index) as usize as *mut std::ffi::c_void)),
                     None,
                     None,
                 )
             };
         }
-        unsafe { ShowWindow(self.hwnd, SW_SHOW) };
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+        }
     }
 
     pub const fn hwnd(&self) -> HWND {
@@ -95,7 +96,9 @@ impl HistoryWindow {
     }
 
     pub fn hide(&self) {
-        unsafe { HideWindow(self.hwnd) };
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
     }
 }
 
@@ -127,7 +130,9 @@ unsafe extern "system" fn window_proc(
     if !state.is_null() {
         let event = match message {
             WM_CLOSE => {
-                unsafe { HideWindow(hwnd) };
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
                 Some(HistoryEvent::Close)
             }
             WM_COMMAND => {
@@ -142,7 +147,9 @@ unsafe extern "system" fn window_proc(
             let selected = matches!(event, HistoryEvent::Select(_));
             let accepted = unsafe { ((*state).callback)(event) };
             if selected && accepted {
-                unsafe { HideWindow(hwnd) };
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
             return LRESULT(0);
         }

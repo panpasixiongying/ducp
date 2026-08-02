@@ -2,10 +2,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, HideWindow, RegisterClassW,
-    SetWindowLongPtrW, ShowWindow, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, HMENU, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_NCCREATE,
-    WM_SYSKEYDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, RegisterClassW,
+    SetWindowLongPtrW, ShowWindow, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, HMENU, SW_HIDE,
+    SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
+    WM_NCCREATE, WM_SYSKEYDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::app_state::LocalKeyEvent;
@@ -71,11 +71,15 @@ impl PopupWindow {
     }
 
     pub fn show(&self) {
-        unsafe { ShowWindow(self.hwnd, SW_SHOW) };
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+        }
     }
 
     pub fn hide(&self) {
-        unsafe { HideWindow(self.hwnd) };
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
     }
 }
 
@@ -108,13 +112,17 @@ unsafe extern "system" fn window_proc(
         let event = match message {
             WM_ACTIVATE => Some(PopupEvent::Activate((wparam.0 & 0xffff) != 0)),
             WM_CLOSE => {
-                unsafe { HideWindow(hwnd) };
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
                 Some(PopupEvent::Close)
             }
             WM_COMMAND => Some(PopupEvent::Command((wparam.0 & 0xffff) as u16)),
             WM_KEYDOWN | WM_SYSKEYDOWN => Some(PopupEvent::Key(key_event(wparam.0 as u16))),
             TRAY_CALLBACK_MESSAGE if lparam.0 as u32 == 0x0202 => {
-                unsafe { ShowWindow(hwnd, SW_SHOW) };
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
                 Some(PopupEvent::TrayActivate)
             }
             _ => None,
@@ -129,19 +137,19 @@ unsafe extern "system" fn window_proc(
 
 fn create_controls(hwnd: HWND) {
     const CONTROLS: [(&str, u16); 13] = [
-        ("Enable", 100),
-        ("Next double-click", 101),
-        ("Shift double-click", 102),
-        ("Paste immediately", 103),
-        ("Confirm paste", 104),
-        ("Key content", 105),
-        ("Entire selection", 106),
-        ("Clipboard history", 107),
-        ("Record shortcut", 108),
-        ("Copy Explorer path", 109),
-        ("Open terminal", 110),
-        ("History", 111),
-        ("Exit", 112),
+        ("启用 ducp", 100),
+        ("下一次双击", 101),
+        ("Shift + 双击", 102),
+        ("立即粘贴", 103),
+        ("确认后粘贴", 104),
+        ("关键内容", 105),
+        ("全部选区", 106),
+        ("剪贴板历史", 107),
+        ("录入快捷键", 108),
+        ("复制文件夹路径", 109),
+        ("在此处打开终端", 110),
+        ("查看历史", 111),
+        ("退出", 112),
     ];
     for (index, (label, id)) in CONTROLS.iter().enumerate() {
         let text = wide(label);
@@ -156,7 +164,7 @@ fn create_controls(hwnd: HWND) {
                 300,
                 28,
                 Some(hwnd),
-                Some(HMENU(*id as isize)),
+                Some(HMENU(*id as usize as *mut std::ffi::c_void)),
                 None,
                 None,
             )

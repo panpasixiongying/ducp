@@ -1,3 +1,4 @@
+use windows::Win32::Foundation::GetLastError;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -26,8 +27,11 @@ impl TrayIcon {
         };
         let tip: Vec<u16> = "ducp".encode_utf16().chain(std::iter::once(0)).collect();
         data.szTip[..tip.len()].copy_from_slice(&tip);
-        unsafe { Shell_NotifyIconW(NIM_ADD, &data) }
-            .map_err(|error| crate::PlatformError::UnexpectedWin32(error.code().0 as u32))?;
+        if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+            return Err(crate::PlatformError::UnexpectedWin32(
+                unsafe { GetLastError() }.0,
+            ));
+        }
         Ok(Self { data })
     }
 }

@@ -23,16 +23,13 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
         DucpController, PasteAction, PasteTrigger, Settings, SettingsStore, TextStrategy,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GetMessageW, PostQuitMessage, ShowWindow, TranslateMessage, MSG, SW_SHOW,
+        DispatchMessageW, GetMessageW, PostQuitMessage, TranslateMessage, MSG,
     };
 
-    let settings_path = std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.parent()
-                .map(|parent| parent.join("ducp-settings.json"))
-        })
-        .unwrap_or_else(|| std::path::PathBuf::from("ducp-settings.json"));
+    let settings_path = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .map(|path| path.join("ducp").join("settings.json"))
+        .ok_or(ducp_windows::PlatformError::Unavailable)?;
     let settings = SettingsStore::load(&settings_path).unwrap_or_else(|_| Settings::default());
     let controller = DucpController::with_security(
         settings.clone(),
@@ -60,6 +57,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             HistoryEvent::Close => {
                 if let Ok(mut app) = history_app.lock() {
                     app.close_history();
+                    app.close_menu();
                 }
                 false
             }
@@ -70,7 +68,11 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
                 let Some(item) = app.history_items().get(index).cloned() else {
                     return false;
                 };
-                app.select_history_item(&item)
+                let accepted = app.select_history_item(&item);
+                if accepted {
+                    app.close_menu();
+                }
+                accepted
             }
         },
     ))?));
@@ -85,7 +87,12 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             PopupEvent::TrayActivate => {
                 let _ = app.open_menu();
             }
-            PopupEvent::Activate(false) | PopupEvent::Close => app.close_menu(),
+            PopupEvent::Activate(false) => {
+                if !app.history_is_open() {
+                    app.close_menu();
+                }
+            }
+            PopupEvent::Close => app.close_menu(),
             PopupEvent::Key(key) => {
                 if app.handle_key(key) && app.history_is_open() {
                     if let Ok(history) = popup_history.lock() {
@@ -148,7 +155,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
             }
             PopupEvent::Command(112) => {
                 app.shutdown();
-                PostQuitMessage(0);
+                unsafe { PostQuitMessage(0) };
             }
             PopupEvent::Activate(true) | PopupEvent::Command(_) => {}
         }
@@ -159,7 +166,7 @@ fn run() -> Result<(), ducp_windows::PlatformError> {
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe {
-            TranslateMessage(&message);
+            let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }

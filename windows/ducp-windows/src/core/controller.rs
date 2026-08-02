@@ -137,7 +137,15 @@ impl DucpController {
             return Err(PlatformError::AccessDenied);
         }
 
-        self.listener.start(Box::new(|| {}))?;
+        // Win32 invokes both callbacks on the UI thread that owns the adapters. The adapters
+        // retain them only while enabled; the pointer is therefore valid until `disable` stops
+        // both adapters. The application keeps the controller in its stable `Arc<Mutex<_>>`
+        // allocation for the lifetime of the listeners.
+        let controller_address = self as *mut Self as usize;
+        self.listener.start(Box::new(move || {
+            let controller = unsafe { &mut *(controller_address as *mut Self) };
+            let _ = controller.handle_clipboard_update();
+        }))?;
         if self.settings.history_enabled {
             let sequence = match self.clipboard.sequence_number() {
                 Ok(sequence) => sequence,
@@ -148,7 +156,11 @@ impl DucpController {
             };
             self.history.start(sequence);
         }
-        if let Err(error) = self.mouse_hook.start(Box::new(|_| false)) {
+        let controller_address = self as *mut Self as usize;
+        if let Err(error) = self.mouse_hook.start(Box::new(move |event| {
+            let controller = unsafe { &mut *(controller_address as *mut Self) };
+            controller.handle_mouse_event(event)
+        })) {
             self.listener.stop();
             self.history.stop();
             return Err(error);
