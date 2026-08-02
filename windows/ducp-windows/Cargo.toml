@@ -1,0 +1,12 @@
+[package]
+name = "ducp-windows"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Portable core for the ducp Windows client"
+license = "MIT"
+
+[dependencies]
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

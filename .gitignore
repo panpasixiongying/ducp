@@ -1,3 +1,6 @@
 .worktrees/
 .superpowers/
 .build/
+target/
+windows/ducp-windows/target/
+.DS_Store

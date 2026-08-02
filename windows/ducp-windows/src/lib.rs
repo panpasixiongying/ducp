@@ -1,0 +1,17 @@
+//! Platform-independent business rules for the ducp Windows application.
+
+pub mod core {
+    pub mod clipboard_history;
+    pub mod gesture_classifier;
+    pub mod key_content_extractor;
+    pub mod settings;
+    pub mod shortcut;
+}
+
+pub use core::clipboard_history::ClipboardHistory;
+pub use core::gesture_classifier::{
+    GestureClassifier, GestureOutcome, GestureState, MouseEvent, MouseEventKind,
+};
+pub use core::key_content_extractor::KeyContentExtractor;
+pub use core::settings::{PasteAction, PasteTrigger, Settings, SettingsStore, TextStrategy};
+pub use core::shortcut::{Modifiers, Shortcut};
