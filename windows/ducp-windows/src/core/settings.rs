@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::shortcut::Shortcut;
 
@@ -31,8 +31,8 @@ pub enum TextStrategy {
     EntireSelection,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub enabled: bool,
     pub history_enabled: bool,
@@ -41,6 +41,40 @@ pub struct Settings {
     pub paste_trigger: PasteTrigger,
     pub paste_action: PasteAction,
     pub text_strategy: TextStrategy,
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RawSettings {
+            enabled: Option<bool>,
+            history_enabled: Option<bool>,
+            history_limit: Option<usize>,
+            clipboard_shortcut: Option<Shortcut>,
+            paste_trigger: Option<PasteTrigger>,
+            paste_action: Option<PasteAction>,
+            text_strategy: Option<TextStrategy>,
+        }
+
+        let raw = RawSettings::deserialize(deserializer)?;
+        let defaults = Self::default();
+        Ok(Self {
+            enabled: raw.enabled.unwrap_or(defaults.enabled),
+            history_enabled: raw.history_enabled.unwrap_or(defaults.history_enabled),
+            history_limit: raw.history_limit.unwrap_or(defaults.history_limit),
+            clipboard_shortcut: raw
+                .clipboard_shortcut
+                .unwrap_or(defaults.clipboard_shortcut),
+            paste_trigger: raw.paste_trigger.unwrap_or(defaults.paste_trigger),
+            paste_action: raw.paste_action.unwrap_or(defaults.paste_action),
+            text_strategy: raw.text_strategy.unwrap_or(defaults.text_strategy),
+        }
+        .normalized())
+    }
 }
 
 impl Settings {

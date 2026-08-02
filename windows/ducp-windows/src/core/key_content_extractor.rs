@@ -236,7 +236,7 @@ fn list_item_regex() -> &'static Regex {
 fn code_block_regex() -> &'static Regex {
     static REGEX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?m)^[ \t]{0,3}```[^\n]*\n(?s:(.*?))(?:^[ \t]{0,3}```[ \t]*$|\z)")
+        Regex::new(r"(?m)^[ \t]{0,3}```[^\n]*\r?\n(?s:(.*?))(?:^[ \t]{0,3}```[ \t]*(?:\r?\n|$)|\z)")
             .expect("code block regex is valid")
     })
 }

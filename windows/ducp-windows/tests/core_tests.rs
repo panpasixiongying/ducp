@@ -27,6 +27,23 @@ fn settings_load_corrupt_json_as_defaults() {
 }
 
 #[test]
+fn settings_load_partial_json_preserves_missing_defaults() {
+    let path = temp_path("ducp-partial-settings");
+    std::fs::write(&path, br#"{"enabled":true}"#).unwrap();
+
+    let settings = SettingsStore::load(&path).unwrap();
+
+    assert!(settings.enabled);
+    assert!(!settings.history_enabled);
+    assert_eq!(settings.history_limit, 20);
+    assert_eq!(settings.clipboard_shortcut, Shortcut::default_alt_v());
+    assert_eq!(settings.paste_trigger, PasteTrigger::NextDoubleClick);
+    assert_eq!(settings.paste_action, PasteAction::Immediate);
+    assert_eq!(settings.text_strategy, TextStrategy::KeyContent);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn settings_save_round_trips_normalized_values() {
     let path = temp_path("ducp-round-trip-settings");
     let settings = Settings {
@@ -275,5 +292,17 @@ fn key_content_keeps_code_blocks_whole_and_deduplicates_in_source_order() {
     assert_eq!(
         extractor.resolved_text(&text, TextStrategy::KeyContent),
         "let url = \"https://example.com/nested\";\nhttps://example.com/a"
+    );
+}
+
+#[test]
+fn key_content_handles_windows_crlf_code_fences() {
+    let extractor = KeyContentExtractor;
+    let filler = "说明文字".repeat(31);
+    let text = format!("{filler}\r\n```rust\r\nlet value = 42;\r\n```\r\nKey: ducp-42\r\n");
+
+    assert_eq!(
+        extractor.resolved_text(&text, TextStrategy::KeyContent),
+        "let value = 42;\nducp-42"
     );
 }
