@@ -1,0 +1,20 @@
+ducp uses separate licenses for source code and documentation.
+
+Source code
+-----------
+The ducp source code is licensed under the PolyForm Noncommercial License
+1.0.0. Commercial use is not permitted. See:
+LICENSES/POLYFORM-NONCOMMERCIAL-1.0.0.txt
+
+Documentation
+-------------
+README files, user guides, design notes, and other documentation are licensed
+under the Creative Commons Attribution-NonCommercial 4.0 International license.
+Commercial use is not permitted. See:
+LICENSES/CC-BY-NC-4.0.txt
+
+Copyright 2026 panpasixiongying.
+
+Third-party dependencies remain under their own licenses. This repository does
+not grant permission to use the ducp name, logo, or other branding except as
+required to identify unmodified copies.

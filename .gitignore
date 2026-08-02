@@ -1,6 +1,13 @@
 .worktrees/
 .superpowers/
+docs/superpowers/
 .build/
 target/
 windows/ducp-windows/target/
+dist/
+.swiftpm/
+*.app/
+*.dmg
+*.zip
+*.exe
 .DS_Store
