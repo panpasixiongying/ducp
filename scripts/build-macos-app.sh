@@ -11,7 +11,7 @@ app_bundle="$repo_root/.build/release/Ducp.app"
 
 test -x "$release_binary"
 rm -rf "$app_bundle"
-mkdir -p "$app_bundle/Contents/MacOS" "$app_bundle/Contents/Resources"
+mkdir -p "$app_bundle/Contents/MacOS"
 cp "$release_binary" "$app_bundle/Contents/MacOS/Ducp"
 cp "$repo_root/Resources/Ducp-Info.plist" "$app_bundle/Contents/Info.plist"
 
