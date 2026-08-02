@@ -1,3 +1,4 @@
+use ducp_windows::app::{AppState, LocalKeyEvent, LocalShortcutHandler};
 use ducp_windows::platform::{
     ClipboardClient, ClipboardListener, ExplorerFolderClient, InputPoster, MouseHook, PathWriter,
     PlatformError, ProcessLauncher, TerminalLauncher,
@@ -9,6 +10,223 @@ use ducp_windows::{
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct LocalShortcutState {
+    installed: bool,
+}
+
+struct FakeLocalShortcutHandler(Arc<Mutex<LocalShortcutState>>);
+
+impl LocalShortcutHandler for FakeLocalShortcutHandler {
+    fn install(&mut self) -> Result<(), PlatformError> {
+        self.0.lock().unwrap().installed = true;
+        Ok(())
+    }
+
+    fn remove(&mut self) {
+        self.0.lock().unwrap().installed = false;
+    }
+}
+
+struct AppClipboard(Arc<Mutex<Option<String>>>);
+
+impl ClipboardClient for AppClipboard {
+    fn sequence_number(&self) -> Result<u32, PlatformError> {
+        Ok(0)
+    }
+
+    fn read_unicode_text(&self) -> Result<Option<String>, PlatformError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn write_unicode_text(&mut self, text: &str) -> Result<(), PlatformError> {
+        *self.0.lock().unwrap() = Some(text.to_owned());
+        Ok(())
+    }
+}
+
+struct NoopPathWriter;
+
+impl PathWriter for NoopPathWriter {
+    fn write_path(&mut self, _path: &Path) -> Result<(), PlatformError> {
+        Ok(())
+    }
+}
+
+struct NoopProcessLauncher;
+
+impl ProcessLauncher for NoopProcessLauncher {
+    fn find_windows_terminal(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn launch(
+        &mut self,
+        _program: &Path,
+        _arguments: &[String],
+        _working_directory: &Path,
+    ) -> Result<(), PlatformError> {
+        Ok(())
+    }
+
+    fn launch_powershell(&mut self, _working_directory: &Path) -> Result<(), PlatformError> {
+        Ok(())
+    }
+}
+
+struct AppStateTestContext {
+    state: AppState,
+    explorer: Arc<Mutex<usize>>,
+    local_shortcut_handler: Arc<Mutex<LocalShortcutState>>,
+    clipboard: Arc<Mutex<Option<String>>>,
+}
+
+impl AppStateTestContext {
+    fn new() -> Self {
+        let explorer = Arc::new(Mutex::new(0));
+        let local_shortcut_handler = Arc::new(Mutex::new(LocalShortcutState::default()));
+        let clipboard = Arc::new(Mutex::new(None));
+        let mut controller_context = ControllerContext::new(Settings::default());
+        let controller = std::mem::replace(
+            &mut controller_context.controller,
+            ControllerContext::new(Settings::default()).controller,
+        );
+        Self {
+            state: AppState::new(
+                Settings::default(),
+                controller,
+                Box::new(AppClipboard(Arc::clone(&clipboard))),
+                Box::new(RefreshableExplorer::available(Arc::clone(&explorer))),
+                Box::new(NoopPathWriter),
+                Box::new(NoopProcessLauncher),
+                Box::new(FakeLocalShortcutHandler(Arc::clone(
+                    &local_shortcut_handler,
+                ))),
+            ),
+            explorer,
+            local_shortcut_handler,
+            clipboard,
+        }
+    }
+
+    fn open() -> Self {
+        let mut context = Self::new();
+        context.state.open_menu().unwrap();
+        context
+    }
+
+    fn history_open() -> Self {
+        let mut context = Self::open();
+        context.state.open_history();
+        context
+    }
+
+    fn without_explorer_folder() -> Self {
+        let local_shortcut_handler = Arc::new(Mutex::new(LocalShortcutState::default()));
+        let clipboard = Arc::new(Mutex::new(None));
+        let mut controller_context = ControllerContext::new(Settings::default());
+        let controller = std::mem::replace(
+            &mut controller_context.controller,
+            ControllerContext::new(Settings::default()).controller,
+        );
+        Self {
+            state: AppState::new(
+                Settings::default(),
+                controller,
+                Box::new(AppClipboard(Arc::clone(&clipboard))),
+                Box::new(RefreshableExplorer::missing()),
+                Box::new(NoopPathWriter),
+                Box::new(NoopProcessLauncher),
+                Box::new(FakeLocalShortcutHandler(Arc::clone(
+                    &local_shortcut_handler,
+                ))),
+            ),
+            explorer: Arc::new(Mutex::new(0)),
+            local_shortcut_handler,
+            clipboard,
+        }
+    }
+}
+
+struct RefreshableExplorer {
+    refreshes: Option<Arc<Mutex<usize>>>,
+}
+
+impl RefreshableExplorer {
+    fn available(refreshes: Arc<Mutex<usize>>) -> Self {
+        Self {
+            refreshes: Some(refreshes),
+        }
+    }
+
+    fn missing() -> Self {
+        Self { refreshes: None }
+    }
+}
+
+impl ExplorerFolderClient for RefreshableExplorer {
+    fn current_folder(&self) -> Result<PathBuf, PlatformError> {
+        let Some(refreshes) = &self.refreshes else {
+            return Err(PlatformError::NotExplorer);
+        };
+        *refreshes.lock().unwrap() += 1;
+        Ok(PathBuf::from("."))
+    }
+}
+
+#[test]
+fn app_state_opening_menu_refreshes_explorer_and_installs_local_shortcut_handler() {
+    let mut app = AppStateTestContext::new();
+    app.state.open_menu().unwrap();
+    assert_eq!(*app.explorer.lock().unwrap(), 1);
+    assert!(app.local_shortcut_handler.lock().unwrap().installed);
+}
+
+#[test]
+fn app_state_closing_menu_removes_local_shortcut_handler() {
+    let mut app = AppStateTestContext::open();
+    app.state.close_menu();
+    assert!(!app.local_shortcut_handler.lock().unwrap().installed);
+}
+
+#[test]
+fn app_state_alt_v_opens_history_only_when_menu_is_active() {
+    let mut app = AppStateTestContext::new();
+    assert!(!app.state.handle_key(LocalKeyEvent::alt_v()));
+    app.state.open_menu().unwrap();
+    assert!(app.state.handle_key(LocalKeyEvent::alt_v()));
+    assert!(app.state.history_is_open());
+}
+
+#[test]
+fn app_state_recording_accepts_modified_key_and_esc_cancels() {
+    let mut app = AppStateTestContext::open();
+    app.state.begin_recording();
+    assert!(!app.state.handle_key(LocalKeyEvent::unmodified("Q")));
+    assert!(app.state.handle_key(LocalKeyEvent::ctrl_q()));
+    assert_eq!(
+        app.state.settings().clipboard_shortcut,
+        ducp_windows::Shortcut::new(0x51, Modifiers::CTRL, "Q")
+    );
+    app.state.begin_recording();
+    assert!(app.state.handle_key(LocalKeyEvent::escape()));
+    assert!(!app.state.is_recording());
+}
+
+#[test]
+fn app_state_history_row_writes_text_then_closes_history_panel() {
+    let mut app = AppStateTestContext::history_open();
+    assert!(app.state.select_history_item("previous"));
+    assert_eq!(app.clipboard.lock().unwrap().as_deref(), Some("previous"));
+    assert!(!app.state.history_is_open());
+}
+
+#[test]
+fn app_state_explorer_buttons_disable_when_current_folder_is_missing() {
+    let app = AppStateTestContext::without_explorer_folder();
+    assert!(!app.state.explorer_actions_enabled());
+}
 
 struct FakeClipboardSource {
     sequence: u32,

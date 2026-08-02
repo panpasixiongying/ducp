@@ -9,6 +9,7 @@ pub mod core {
     pub mod shortcut;
 }
 
+pub mod app;
 pub mod platform;
 
 pub use platform::{
