@@ -1,8 +1,21 @@
 use ducp_windows::{
     ClipboardHistory, GestureClassifier, GestureOutcome, GestureState, KeyContentExtractor,
-    Modifiers, MouseEvent, PasteAction, PasteTrigger, Settings, SettingsStore, Shortcut,
-    TextStrategy,
+    Modifiers, MouseEvent, PasteAction, PasteTrigger, ProductMetadata, Settings, SettingsStore,
+    Shortcut, TextStrategy,
 };
+
+#[test]
+fn product_metadata_matches_public_release_identity() {
+    assert_eq!(ProductMetadata::name(), "ducp");
+    assert_eq!(ProductMetadata::version(), "0.1.0");
+    assert_eq!(ProductMetadata::author(), "panpasixiongying");
+    assert_eq!(
+        ProductMetadata::repository_url(),
+        "https://github.com/panpasixiongying/ducp"
+    );
+    assert!(ProductMetadata::code_license().contains("PolyForm Noncommercial"));
+    assert!(ProductMetadata::documentation_license().contains("CC BY-NC 4.0"));
+}
 
 fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("{name}-{}.json", std::process::id()))

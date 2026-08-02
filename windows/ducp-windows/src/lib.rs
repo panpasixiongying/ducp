@@ -5,6 +5,7 @@ pub mod core {
     pub mod controller;
     pub mod gesture_classifier;
     pub mod key_content_extractor;
+    pub mod product_metadata;
     pub mod settings;
     pub mod shortcut;
 }
@@ -24,5 +25,6 @@ pub use core::gesture_classifier::{
     GestureClassifier, GestureOutcome, GestureState, MouseEvent, MouseEventKind,
 };
 pub use core::key_content_extractor::KeyContentExtractor;
+pub use core::product_metadata::ProductMetadata;
 pub use core::settings::{PasteAction, PasteTrigger, Settings, SettingsStore, TextStrategy};
 pub use core::shortcut::{Modifiers, Shortcut};
