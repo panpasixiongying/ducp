@@ -7,6 +7,7 @@ It uses no AI, network service, telemetry, or cloud sync. Key-content extraction
 ## Current builds
 
 Windows UI discussion draft: [Chinese recommendations](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.zh-CN.md) | [English](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.en.md)
+macOS Base64 tool: [design document](docs/MACOS_BASE64_CODEC_DESIGN.zh-CN.md) | [user guide](docs/USER_GUIDE.en.md#base64-codec)
 
 | Platform | Prebuilt file | Requirement |
 | --- | --- | --- |

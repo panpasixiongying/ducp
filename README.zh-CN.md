@@ -7,6 +7,7 @@
 ## 当前版本
 
 Windows UI 讨论稿：[中文设计建议](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.zh-CN.md) | [English](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.en.md)
+macOS Base64 工具：[开发设计文档](docs/MACOS_BASE64_CODEC_DESIGN.zh-CN.md) | [用户教程](docs/USER_GUIDE.zh-CN.md#base64-编解码)
 
 | 平台 | 预构建文件 | 要求 |
 | --- | --- | --- |

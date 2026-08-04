@@ -67,11 +67,25 @@ The shortcut only works while the ducp menu window is open and active. When the 
 
 History is not part of the settings file. Turning history off, quitting, or restarting clears it. Images, files, attachments, and empty values are ignored.
 
-## 6. Custom shortcuts
+## 6. Base64 codec
+
+Open the ducp menu and choose “Base64 codec” under “Tools”. The tool handles UTF-8 text only; it does not import files, images, or arbitrary binary data.
+
+1. Select Encode or Decode.
+2. Select Standard Base64 or URL-safe Base64. URL-safe replaces `+` and `/` with `-` and `_`.
+3. Enter text in the input area, or click Read clipboard.
+4. Click Execute and inspect the output area.
+5. To write the result to the system clipboard, click Copy result explicitly; Execute never overwrites the clipboard by itself.
+
+URL-safe encoding keeps `=` padding. Decoding accepts padded or unpadded input and ignores spaces, tabs, and line breaks copied into the text. Invalid characters, invalid padding, and decoded bytes that are not UTF-8 leave the input intact, clear the output, and do not write the clipboard.
+
+Closing the tool page clears its in-memory input and output; nothing is written to disk.
+
+## 7. Custom shortcuts
 
 Choose “Record shortcut” in the menu and press the desired combination. At least one modifier is required; `Esc` cancels; an unmodified key is not saved.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 ### The switch will not stay on
 
@@ -91,7 +105,7 @@ Confirm that ducp is enabled, the copy succeeded, and the 60-second next-click w
 
 Public builds are not Authenticode-signed. Verify the download URL and SHA-256 before deciding whether to run the file; administrator rights are not required.
 
-## 8. Data boundary
+## 9. Data boundary
 
 ducp does not connect to the network, use AI, write logs, or send telemetry. Clipboard history exists only in memory. macOS privacy permissions and Windows security boundaries remain system-controlled; ducp does not bypass them.
 
