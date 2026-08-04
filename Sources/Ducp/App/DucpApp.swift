@@ -11,6 +11,7 @@ struct DucpApp: App {
                 coordinator: appDelegate.coordinator,
                 finderFolderActions: appDelegate.finderFolderActions,
                 clipboardHistoryStore: appDelegate.clipboardHistoryStore,
+                clipboard: appDelegate.clipboard,
                 shortcutController: appDelegate.shortcutController
             )
         } label: {

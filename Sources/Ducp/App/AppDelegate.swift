@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let settingsStore: SettingsStore
+    let clipboard: ClipboardClient
     let coordinator: DucpCoordinator
     let finderFolderActions: FinderFolderActions
     let clipboardHistoryStore: ClipboardHistoryStore
@@ -18,7 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         let store = SettingsStore()
+        let clipboardClient = SystemPasteboardClient()
         settingsStore = store
+        clipboard = clipboardClient
         // 生产装配复用同一组权限 / 安全输入 / 会话安全客户端：协调器与复制/粘贴
         // 控制器共享同一个资格检查器与同一个运行时许可，确保判定与执行边界上的状态
         // 完全一致。协调器在监听启动成功后打开许可、停止/复位前关闭；控制器发送
@@ -58,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pathWriter: MacPathClipboardWriter()
         )
         clipboardHistoryStore = ClipboardHistoryStore(
-            clipboard: SystemPasteboardClient(),
+            clipboard: clipboardClient,
             limit: store.settings.clipboardHistoryLimit
         )
         shortcutController = LocalShortcutController()
