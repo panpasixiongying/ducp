@@ -11,6 +11,7 @@ Native menu-bar copy utility: select to copy, double-click to paste, with determ
 - [中文用户教程](docs/USER_GUIDE.zh-CN.md)
 - [English user guide](docs/USER_GUIDE.en.md)
 - [产品设计理念 / Design principles](docs/DESIGN_PRINCIPLES.zh-CN.md) | [English](docs/DESIGN_PRINCIPLES.en.md)
+- [Windows UI 设计建议 / Windows UI recommendations](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.zh-CN.md) | [English](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.en.md)
 - [本地构建 / Building](docs/BUILDING.md)
 - [发布流程 / Releasing](docs/RELEASING.md)
 

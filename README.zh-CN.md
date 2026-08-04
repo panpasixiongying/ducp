@@ -6,6 +6,8 @@
 
 ## 当前版本
 
+Windows UI 讨论稿：[中文设计建议](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.zh-CN.md) | [English](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.en.md)
+
 | 平台 | 预构建文件 | 要求 |
 | --- | --- | --- |
 | macOS | `ducp-macos-arm64.dmg` | macOS 14+，Apple Silicon |

@@ -6,6 +6,8 @@ It uses no AI, network service, telemetry, or cloud sync. Key-content extraction
 
 ## Current builds
 
+Windows UI discussion draft: [Chinese recommendations](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.zh-CN.md) | [English](docs/WINDOWS_UI_DESIGN_RECOMMENDATIONS.en.md)
+
 | Platform | Prebuilt file | Requirement |
 | --- | --- | --- |
 | macOS | `ducp-macos-arm64.dmg` | macOS 14+, Apple Silicon |
