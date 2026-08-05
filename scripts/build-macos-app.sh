@@ -18,9 +18,11 @@ cp "$repo_root/Resources/Ducp-Info.plist" "$app_bundle/Contents/Info.plist"
 # Prefer the stable local identity when it exists so TCC permissions survive rebuilds.
 # Fresh machines without that identity still get an ad-hoc bundle for local testing.
 signing_identity="${DUCP_SIGNING_IDENTITY:--}"
+auto_local_identity=0
 if [[ "$signing_identity" == "-" ]] \
    && security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"ducp Local Signing"'; then
     signing_identity="ducp Local Signing"
+    auto_local_identity=1
 fi
 # Developer ID builds need a hardened runtime and a trusted timestamp for notarization.
 # Keep local self-signed/ad-hoc builds lightweight so they work without a network.
@@ -36,7 +38,16 @@ codesign_args=(--force --deep --sign "$signing_identity")
 if [[ "$hardened_runtime" == "1" ]]; then
     codesign_args+=(--options runtime --timestamp)
 fi
-codesign "${codesign_args[@]}" "$app_bundle"
+if ! codesign "${codesign_args[@]}" "$app_bundle"; then
+    if [[ "$auto_local_identity" != "1" ]]; then
+        exit 1
+    fi
+
+    printf '%s\n' 'automatic local signing is unavailable; falling back to ad-hoc signing' >&2
+    signing_identity="-"
+    hardened_runtime="0"
+    codesign --force --deep --sign "$signing_identity" "$app_bundle"
+fi
 echo "signed with: $signing_identity"
 echo "hardened runtime: $hardened_runtime"
 
