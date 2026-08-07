@@ -58,6 +58,9 @@ final class DucpCoordinator: ObservableObject {
     private let permit: RuntimeActionPermit
     /// 鼠标抬起后给来源应用完成选区处理的排序屏障。
     private let copyDelay: Duration
+    /// 轻点路径通过 AX 选区变化确认用户确实选中了文本。
+    private let selectionSnapshotProvider: TextSelectionSnapshotProviding
+    private var selectionBaseline: TextSelectionSnapshot?
 
     init(
         permissions: PermissionClient,
@@ -70,7 +73,8 @@ final class DucpCoordinator: ObservableObject {
         platform: CoordinatorPlatform = AppKitCoordinatorPlatform(),
         eligibility: ActionEligibilityChecking? = nil,
         permit: RuntimeActionPermit? = nil,
-        copyDelay: Duration = .milliseconds(150)
+        copyDelay: Duration = .milliseconds(150),
+        selectionSnapshotProvider: TextSelectionSnapshotProviding = MacTextSelectionSnapshotProvider()
     ) {
         self.permissions = permissions
         self.monitor = monitor
@@ -87,6 +91,7 @@ final class DucpCoordinator: ObservableObject {
         let resolvedPermit = permit ?? RuntimeActionPermit()
         self.permit = resolvedPermit
         self.copyDelay = copyDelay
+        self.selectionSnapshotProvider = selectionSnapshotProvider
         self.eligibility = eligibility ?? ActionEligibilityChecker(
             permissions: permissions,
             secureInput: secureInput,
@@ -169,6 +174,7 @@ final class DucpCoordinator: ObservableObject {
         permit.close()  // 停止/复位前先关闭运行时许可
         monitor.stop()
         classifier = nil
+        selectionBaseline = nil
         interactionState = .idle
         status = .disabled
         settingsStore.settings.isEnabled = false
@@ -251,6 +257,11 @@ final class DucpCoordinator: ObservableObject {
     }
 
     private func handleInput(_ event: InputEvent) -> InputDisposition {
+        let baselineForMouseUp = event.kind == .mouseUp ? selectionBaseline : nil
+        if event.kind == .mouseUp {
+            selectionBaseline = nil
+        }
+
         // 登录/锁屏会话：fail-closed 停止监听并放行事件，绝不复制/粘贴。
         if sessionSecurity.isUnsafeSession {
             stopMonitor()
@@ -268,10 +279,82 @@ final class DucpCoordinator: ObservableObject {
         }
 
         guard var classifier else { return .pass }
+        if event.kind == .mouseDown {
+            // Capture the selection before the source application receives this event.
+            selectionBaseline = selectionSnapshotProvider.snapshot()
+        }
         let result = classifier.handle(event, settings: settingsStore.settings, state: &interactionState)
         self.classifier = classifier
+        if event.kind == .mouseUp,
+           result.disposition == .pass,
+           result.outcome == .none {
+            scheduleTapSelectionCheck(from: baselineForMouseUp, generation: monitorGeneration)
+        }
         apply(result.outcome)
         return result.disposition
+    }
+
+    /// A tap-to-click can change the source app's selection without producing a
+    /// `leftMouseDragged` event. Check the post-event AX selection after the same
+    /// ordering delay used by the drag path, then reuse the normal copy pipeline.
+    private func scheduleTapSelectionCheck(
+        from baseline: TextSelectionSnapshot?,
+        generation: Int
+    ) {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: self.copyDelay)
+            guard generation == self.monitorGeneration,
+                  self.status == .enabled,
+                  self.eligibility.isEligible(for: generation),
+                  let current = self.selectionSnapshotProvider.snapshot(),
+                  current.isNewSelection(comparedTo: baseline) else {
+                return
+            }
+
+            let strategy = self.settingsStore.settings.textStrategy
+            self.enqueueCopyCandidate(generation: generation, strategy: strategy, delay: .zero)
+        }
+    }
+
+    private func enqueueCopyCandidate(
+        generation: Int,
+        strategy: TextStrategy,
+        delay: Duration
+    ) {
+        Task { [weak self] in
+            guard let self else { return }
+            // 排队中的陈旧复制任务（世代已变，stop/重新启用后）不再交给复制
+            // 控制器：即使新监听的运行时许可已重新打开，旧世代任务也不得发出
+            // Cmd+C。任务继承主执行器隔离，与世代写同一串行域。
+            guard generation == self.monitorGeneration else { return }
+            try? await Task.sleep(for: delay)
+            guard generation == self.monitorGeneration else { return }
+            guard self.eligibility.isEligible(for: generation) else {
+                self.failClosedStop()
+                return
+            }
+            let result: CopyResult
+            if let generationCopyController = self.generationCopyController {
+                result = await generationCopyController.copySelection(
+                    strategy: strategy,
+                    expectedGeneration: generation
+                )
+            } else {
+                result = await self.copyController.copySelection(strategy: strategy)
+            }
+            // 结果返回时世代已变：忽略结果，不改动新监听/状态。
+            guard generation == self.monitorGeneration else { return }
+            switch result {
+            case .copied:
+                self.interactionState.recordSuccessfulCopy(at: Date())
+            case .unavailable:
+                // 控制器发送边界复核失败：fail-closed 停止监听。
+                self.failClosedStop()
+            case .notCopied:
+                break
+            }
+        }
     }
 
     private func apply(_ outcome: GestureOutcome) {
@@ -288,39 +371,7 @@ final class DucpCoordinator: ObservableObject {
                 return
             }
             let strategy = settingsStore.settings.textStrategy
-            Task { [weak self] in
-                guard let self else { return }
-                // 排队中的陈旧复制任务（世代已变，stop/重新启用后）不再交给复制
-                // 控制器：即使新监听的运行时许可已重新打开，旧世代任务也不得发出
-                // Cmd+C。任务继承主执行器隔离，与世代写同一串行域。
-                guard generation == self.monitorGeneration else { return }
-                try? await Task.sleep(for: self.copyDelay)
-                guard generation == self.monitorGeneration else { return }
-                guard self.eligibility.isEligible(for: generation) else {
-                    self.failClosedStop()
-                    return
-                }
-                let result: CopyResult
-                if let generationCopyController = self.generationCopyController {
-                    result = await generationCopyController.copySelection(
-                        strategy: strategy,
-                        expectedGeneration: generation
-                    )
-                } else {
-                    result = await self.copyController.copySelection(strategy: strategy)
-                }
-                // 结果返回时世代已变：忽略结果，不改动新监听/状态。
-                guard generation == self.monitorGeneration else { return }
-                switch result {
-                case .copied:
-                    self.interactionState.recordSuccessfulCopy(at: Date())
-                case .unavailable:
-                    // 控制器发送边界复核失败：fail-closed 停止监听。
-                    self.failClosedStop()
-                case .notCopied:
-                    break
-                }
-            }
+            enqueueCopyCandidate(generation: generation, strategy: strategy, delay: copyDelay)
 
         case .paste:
             // 边界复核：每次生成的粘贴事件前都重新确认资格。

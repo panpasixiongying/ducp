@@ -80,6 +80,82 @@ final class DucpCoordinatorTests: XCTestCase {
         XCTAssertTrue(context.copy.strategies.isEmpty)
     }
 
+    func testTapSelectionChangeDispatchesToCopyController() async throws {
+        let monitor = FakeInputMonitor()
+        let copy = FakeCopyController(result: .copied)
+        let provider = FakeTextSelectionSnapshotProvider([
+            TextSelectionSnapshot(selectedText: "", selectedRange: nil, processIdentifier: 42),
+            TextSelectionSnapshot(
+                selectedText: "key=value",
+                selectedRange: NSRange(location: 0, length: 9),
+                processIdentifier: 42
+            )
+        ])
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero,
+            selectionSnapshotProvider: provider
+        )
+        try coordinator.setEnabled(true)
+
+        _ = monitor.dispatch(.primaryMouseDown(at: 1, location: .zero))
+        XCTAssertEqual(monitor.dispatch(.primaryMouseUp(at: 1.1, location: .zero)), .pass)
+
+        await waitUntil { !copy.strategies.isEmpty }
+        XCTAssertEqual(copy.strategies, [.keyContent])
+    }
+
+    func testTapWithoutSelectionChangeDoesNotDispatchCopy() async throws {
+        let monitor = FakeInputMonitor()
+        let copy = FakeCopyController(result: .copied)
+        let snapshot = TextSelectionSnapshot(
+            selectedText: "already selected",
+            selectedRange: NSRange(location: 0, length: 16),
+            processIdentifier: 42
+        )
+        let provider = FakeTextSelectionSnapshotProvider([snapshot, snapshot])
+        let store = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        store.settings = DucpSettings(
+            isEnabled: true,
+            pasteTrigger: .nextDoubleClick,
+            pasteAction: .immediate,
+            textStrategy: .keyContent
+        )
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            settingsStore: store,
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero,
+            selectionSnapshotProvider: provider
+        )
+        try coordinator.setEnabled(true)
+
+        _ = monitor.dispatch(.primaryMouseDown(at: 1, location: .zero))
+        _ = monitor.dispatch(.primaryMouseUp(at: 1.1, location: .zero))
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertTrue(copy.strategies.isEmpty)
+    }
+
     func testUnknownSecureTextFocusStillDispatchesCopyCandidate() async {
         let context = makeContext(secureInput: FakeSecureInput(active: false, focusState: .unknown))
 

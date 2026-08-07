@@ -54,6 +54,20 @@ final class FakeSecureInput: SecureInputClient {
     }
 }
 
+final class FakeTextSelectionSnapshotProvider: TextSelectionSnapshotProviding {
+    private var snapshots: [TextSelectionSnapshot?]
+
+    init(_ snapshots: [TextSelectionSnapshot?]) {
+        self.snapshots = snapshots
+    }
+
+    func snapshot() -> TextSelectionSnapshot? {
+        guard !snapshots.isEmpty else { return nil }
+        if snapshots.count == 1 { return snapshots[0] }
+        return snapshots.removeFirst()
+    }
+}
+
 /// Task 6 测试替身：可编程的全局输入监听。完整符合 `GlobalInputMonitoring`，
 /// 含 `onTapDisabled`，供协调器（Task 7）启停与禁用通知测试使用。
 final class FakeInputMonitor: GlobalInputMonitoring {
