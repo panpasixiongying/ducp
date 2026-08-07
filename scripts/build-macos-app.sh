@@ -46,7 +46,12 @@ if ! codesign "${codesign_args[@]}" "$app_bundle"; then
     printf '%s\n' 'automatic local signing is unavailable; falling back to ad-hoc signing' >&2
     signing_identity="-"
     hardened_runtime="0"
-    codesign --force --deep --sign "$signing_identity" "$app_bundle"
+    codesign \
+        --force \
+        --deep \
+        --sign "$signing_identity" \
+        --requirements '=designated => identifier "com.ducp.app"' \
+        "$app_bundle"
 fi
 echo "signed with: $signing_identity"
 echo "hardened runtime: $hardened_runtime"
