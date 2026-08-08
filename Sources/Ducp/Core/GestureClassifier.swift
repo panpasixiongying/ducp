@@ -96,7 +96,12 @@ struct GestureClassifier {
             return handlePrimaryMouseDragged(location: event.location)
 
         case .mouseUp:
-            return handlePrimaryMouseUp(location: event.location, settings: settings, state: &state)
+            return handlePrimaryMouseUp(
+                location: event.location,
+                clickCount: event.clickCount,
+                settings: settings,
+                state: &state
+            )
         }
     }
 
@@ -170,6 +175,7 @@ struct GestureClassifier {
 
     private mutating func handlePrimaryMouseUp(
         location: CGPoint,
+        clickCount: Int,
         settings: DucpSettings,
         state: inout InteractionState
     ) -> GestureResult {
@@ -195,7 +201,11 @@ struct GestureClassifier {
             }
         }
 
-        return .pass
+        // 触控板“轻点来点按”不会像按压拖拽那样产生可依赖的拖动轨迹；
+        // 双击/三击选词或选段由系统 clickState 标记，在抬起后进入同一复制管线。
+        guard clickCount >= 2, !state.suspendsCopyMonitoring else { return .pass }
+        lastClick = nil
+        return .copyCandidate
     }
 
     private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {

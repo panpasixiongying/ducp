@@ -156,6 +156,74 @@ final class DucpCoordinatorTests: XCTestCase {
         XCTAssertTrue(copy.strategies.isEmpty)
     }
 
+    func testFastSystemDoubleClickInvalidatesEarlierTapSelectionCheck() async throws {
+        let monitor = FakeInputMonitor()
+        let copy = GatedCopyController()
+        let empty = TextSelectionSnapshot(selectedText: "", selectedRange: nil, processIdentifier: 42)
+        let selected = TextSelectionSnapshot(
+            selectedText: "key=value",
+            selectedRange: NSRange(location: 0, length: 9),
+            processIdentifier: 42
+        )
+        let provider = FakeTextSelectionSnapshotProvider([empty, empty, selected])
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero,
+            multiClickCopyDelay: .zero,
+            selectionSnapshotProvider: provider
+        )
+        try coordinator.setEnabled(true)
+
+        _ = monitor.dispatch(.primaryMouseDown(at: 1, clickCount: 1))
+        _ = monitor.dispatch(.primaryMouseUp(at: 1.01, clickCount: 1))
+        _ = monitor.dispatch(.primaryMouseDown(at: 1.1, clickCount: 2))
+        _ = monitor.dispatch(.primaryMouseUp(at: 1.11, clickCount: 2))
+
+        await waitUntilSettled(coordinator)
+        let startedCount = copy.startedCount
+        copy.releasePending()
+        await waitUntilSettled(coordinator)
+
+        XCTAssertEqual(startedCount, 1)
+    }
+
+    func testFastSystemTripleClickQueuesOnlyFinalCopyCandidate() async throws {
+        let monitor = FakeInputMonitor()
+        let copy = GatedCopyController()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero,
+            multiClickCopyDelay: .zero,
+            selectionSnapshotProvider: FakeTextSelectionSnapshotProvider([nil, nil, nil])
+        )
+        try coordinator.setEnabled(true)
+
+        for clickCount in 1...3 {
+            let timestamp = 1 + TimeInterval(clickCount - 1) * 0.1
+            _ = monitor.dispatch(.primaryMouseDown(at: timestamp, clickCount: clickCount))
+            _ = monitor.dispatch(.primaryMouseUp(at: timestamp + 0.01, clickCount: clickCount))
+        }
+
+        await waitUntilSettled(coordinator)
+        let startedCount = copy.startedCount
+        copy.releasePending()
+        await waitUntilSettled(coordinator)
+
+        XCTAssertEqual(startedCount, 1)
+    }
+
     func testUnknownSecureTextFocusStillDispatchesCopyCandidate() async {
         let context = makeContext(secureInput: FakeSecureInput(active: false, focusState: .unknown))
 
@@ -779,6 +847,81 @@ final class DucpCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.status, .enabled)
         XCTAssertEqual(monitor.stopCount, 1)  // 只有 setEnabled(false) 那一次
         XCTAssertTrue(store.settings.isEnabled)
+    }
+
+    func testNewMouseDownDoesNotCancelQueuedDragCopy() async throws {
+        let copy = GatedCopyController()
+        let monitor = FakeInputMonitor()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero
+        )
+        try coordinator.setEnabled(true)
+
+        _ = dispatchDragEnd(on: monitor)
+        _ = monitor.dispatch(.primaryMouseDown(at: 20, clickCount: 1))
+        await waitUntil { copy.startedCount == 1 }
+        let startedCount = copy.startedCount
+        copy.releasePending()
+        await waitUntilSettled(coordinator)
+
+        XCTAssertEqual(startedCount, 1)
+    }
+
+    func testHeldDragCopyResultArmsPasteAfterNewMouseDown() async throws {
+        let copy = GatedCopyController()
+        let monitor = FakeInputMonitor()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero
+        )
+        try coordinator.setEnabled(true)
+
+        _ = dispatchDragEnd(on: monitor)
+        await waitUntil { copy.startedCount == 1 }
+        _ = monitor.dispatch(.primaryMouseDown(at: 20, clickCount: 1))
+        copy.releasePending()
+        await waitUntil { coordinator.interactionState != .idle }
+
+        XCTAssertNotEqual(coordinator.interactionState, .idle)
+    }
+
+    func testHeldUnavailableDragCopyStillFailsClosedAfterNewMouseDown() async throws {
+        let copy = GatedCopyController()
+        copy.result = .unavailable
+        let monitor = FakeInputMonitor()
+        let coordinator = DucpCoordinator(
+            permissions: FakePermissions(accessibility: true, inputMonitoring: true),
+            monitor: monitor,
+            copyController: copy,
+            pasteController: FakePasteController(),
+            secureInput: FakeSecureInput(active: false),
+            sessionSecurity: FakeSessionSecurity(isUnsafeSession: false),
+            platform: FakeCoordinatorPlatform(doubleClickInterval: 0.5),
+            copyDelay: .zero
+        )
+        try coordinator.setEnabled(true)
+
+        _ = dispatchDragEnd(on: monitor)
+        await waitUntil { copy.startedCount == 1 }
+        _ = monitor.dispatch(.primaryMouseDown(at: 20, clickCount: 1))
+        copy.releasePending()
+        await waitUntil { coordinator.status == .disabled }
+
+        XCTAssertEqual(coordinator.status, .disabled)
+        XCTAssertEqual(monitor.stopCount, 1)
     }
 
     func testStaleHeldCopyResultIgnoredAfterDisableReenable() async throws {

@@ -53,6 +53,107 @@ final class GestureClassifierTests: XCTestCase {
         XCTAssertEqual(classifier.handle(.primaryMouseUp(at: 10.3), settings: settings(.nextDoubleClick), state: &state), .pass)
     }
 
+    func testSystemDoubleClickMouseUpProducesCopyCandidate() {
+        var classifier = GestureClassifier(doubleClickInterval: 0.5)
+        var state = InteractionState.idle
+
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseDown(at: 10, clickCount: 1),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .pass
+        )
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseUp(at: 10.1, clickCount: 1),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .pass
+        )
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseDown(at: 10.2, clickCount: 2),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .pass
+        )
+
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseUp(at: 10.3, clickCount: 2),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .copyCandidate
+        )
+    }
+
+    func testSystemTripleClickMouseUpProducesCopyCandidate() {
+        var classifier = GestureClassifier(doubleClickInterval: 0.5)
+        var state = InteractionState.idle
+
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseDown(at: 10, clickCount: 3),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .pass
+        )
+
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseUp(at: 10.1, clickCount: 3),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .copyCandidate
+        )
+    }
+
+    func testArmedPasteSuppressesSystemDoubleClickMouseUpWithoutCopyCandidate() {
+        var classifier = GestureClassifier(doubleClickInterval: 0.5)
+        var state = InteractionState.copiedAwaitingPaste(expiresAt: Date(timeIntervalSince1970: 100))
+
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseDown(at: 40, clickCount: 1),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .pass
+        )
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseUp(at: 40.1, clickCount: 1),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .pass
+        )
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseDown(at: 40.2, clickCount: 2),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .suppressAndPaste
+        )
+
+        XCTAssertEqual(
+            classifier.handle(
+                .primaryMouseUp(at: 40.3, clickCount: 2),
+                settings: settings(.nextDoubleClick),
+                state: &state
+            ),
+            .suppressOnly
+        )
+    }
+
     func testExpiredCopyAwaitingPasteDoesNotSuppressSecondClick() {
         var classifier = GestureClassifier(doubleClickInterval: 5)
         var state = InteractionState.copiedAwaitingPaste(expiresAt: Date(timeIntervalSince1970: 100))
@@ -226,6 +327,15 @@ final class GestureClassifierTests: XCTestCase {
         XCTAssertEqual(input.kind, .mouseUp)
         XCTAssertEqual(input.location, CGPoint(x: 12, y: 34))
         XCTAssertFalse(input.modifiers.contains(.shift))
+    }
+
+    func testConvertsSystemClickCountToInputEvent() throws {
+        let event = makeMouseEvent(.leftMouseUp)
+        event.setIntegerValueField(.mouseEventClickState, value: 3)
+
+        let input = try XCTUnwrap(CGEventTapInputMonitor.convert(event, type: .leftMouseUp))
+
+        XCTAssertEqual(input.clickCount, 3)
     }
 
     func testConvertsLeftMouseDraggedEventsToInputEvents() throws {

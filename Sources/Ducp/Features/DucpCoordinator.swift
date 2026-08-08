@@ -58,9 +58,15 @@ final class DucpCoordinator: ObservableObject {
     private let permit: RuntimeActionPermit
     /// 鼠标抬起后给来源应用完成选区处理的排序屏障。
     private let copyDelay: Duration
+    /// 连续点击选词/选段的收敛窗口；默认跟随系统双击间隔，只复制最终选区。
+    private let multiClickCopyDelay: Duration
     /// 轻点路径通过 AX 选区变化确认用户确实选中了文本。
     private let selectionSnapshotProvider: TextSelectionSnapshotProviding
     private var selectionBaseline: TextSelectionSnapshot?
+    /// 每次新点击或明确复制候选都会递增，使上一点击排队中的 AX 检查失效。
+    private var selectionCheckRevision = 0
+    /// 每个连续点击复制候选都会递增，只在进入复制控制器前淘汰较早候选。
+    private var multiClickRequestRevision = 0
 
     init(
         permissions: PermissionClient,
@@ -74,6 +80,7 @@ final class DucpCoordinator: ObservableObject {
         eligibility: ActionEligibilityChecking? = nil,
         permit: RuntimeActionPermit? = nil,
         copyDelay: Duration = .milliseconds(150),
+        multiClickCopyDelay: Duration? = nil,
         selectionSnapshotProvider: TextSelectionSnapshotProviding = MacTextSelectionSnapshotProvider()
     ) {
         self.permissions = permissions
@@ -91,6 +98,8 @@ final class DucpCoordinator: ObservableObject {
         let resolvedPermit = permit ?? RuntimeActionPermit()
         self.permit = resolvedPermit
         self.copyDelay = copyDelay
+        let doubleClickMilliseconds = Int64((max(0, platform.doubleClickInterval) * 1_000).rounded(.up))
+        self.multiClickCopyDelay = multiClickCopyDelay ?? .milliseconds(doubleClickMilliseconds)
         self.selectionSnapshotProvider = selectionSnapshotProvider
         self.eligibility = eligibility ?? ActionEligibilityChecker(
             permissions: permissions,
@@ -175,6 +184,8 @@ final class DucpCoordinator: ObservableObject {
         monitor.stop()
         classifier = nil
         selectionBaseline = nil
+        selectionCheckRevision &+= 1
+        multiClickRequestRevision &+= 1
         interactionState = .idle
         status = .disabled
         settingsStore.settings.isEnabled = false
@@ -280,17 +291,28 @@ final class DucpCoordinator: ObservableObject {
 
         guard var classifier else { return .pass }
         if event.kind == .mouseDown {
+            selectionCheckRevision &+= 1
             // Capture the selection before the source application receives this event.
             selectionBaseline = selectionSnapshotProvider.snapshot()
         }
         let result = classifier.handle(event, settings: settingsStore.settings, state: &interactionState)
         self.classifier = classifier
+        if result.outcome == .copyCandidate {
+            selectionCheckRevision &+= 1
+        }
         if event.kind == .mouseUp,
            result.disposition == .pass,
            result.outcome == .none {
-            scheduleTapSelectionCheck(from: baselineForMouseUp, generation: monitorGeneration)
+            scheduleTapSelectionCheck(
+                from: baselineForMouseUp,
+                generation: monitorGeneration,
+                revision: selectionCheckRevision
+            )
         }
-        apply(result.outcome)
+        let candidateDelay = event.kind == .mouseUp && event.clickCount >= 2
+            ? multiClickCopyDelay
+            : nil
+        apply(result.outcome, copyCandidateDelay: candidateDelay)
         return result.disposition
     }
 
@@ -299,12 +321,14 @@ final class DucpCoordinator: ObservableObject {
     /// ordering delay used by the drag path, then reuse the normal copy pipeline.
     private func scheduleTapSelectionCheck(
         from baseline: TextSelectionSnapshot?,
-        generation: Int
+        generation: Int,
+        revision: Int
     ) {
         Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: self.copyDelay)
             guard generation == self.monitorGeneration,
+                  revision == self.selectionCheckRevision,
                   self.status == .enabled,
                   self.eligibility.isEligible(for: generation),
                   let current = self.selectionSnapshotProvider.snapshot(),
@@ -320,16 +344,26 @@ final class DucpCoordinator: ObservableObject {
     private func enqueueCopyCandidate(
         generation: Int,
         strategy: TextStrategy,
-        delay: Duration
+        delay: Duration,
+        deduplicatePendingMultiClick: Bool = false
     ) {
+        let requestRevision: Int?
+        if deduplicatePendingMultiClick {
+            multiClickRequestRevision &+= 1
+            requestRevision = multiClickRequestRevision
+        } else {
+            requestRevision = nil
+        }
         Task { [weak self] in
             guard let self else { return }
-            // 排队中的陈旧复制任务（世代已变，stop/重新启用后）不再交给复制
-            // 控制器：即使新监听的运行时许可已重新打开，旧世代任务也不得发出
-            // Cmd+C。任务继承主执行器隔离，与世代写同一串行域。
-            guard generation == self.monitorGeneration else { return }
+            // 排队中的陈旧复制任务（世代已变，或连续点击中已出现更新候选）不再
+            // 交给复制控制器。任务一旦进入控制器，结果只按监听世代判定，不能被
+            // 后续普通点击丢弃。
+            guard generation == self.monitorGeneration,
+                  requestRevision == nil || requestRevision == self.multiClickRequestRevision else { return }
             try? await Task.sleep(for: delay)
-            guard generation == self.monitorGeneration else { return }
+            guard generation == self.monitorGeneration,
+                  requestRevision == nil || requestRevision == self.multiClickRequestRevision else { return }
             guard self.eligibility.isEligible(for: generation) else {
                 self.failClosedStop()
                 return
@@ -357,7 +391,7 @@ final class DucpCoordinator: ObservableObject {
         }
     }
 
-    private func apply(_ outcome: GestureOutcome) {
+    private func apply(_ outcome: GestureOutcome, copyCandidateDelay: Duration? = nil) {
         switch outcome {
         case .none:
             break
@@ -371,7 +405,12 @@ final class DucpCoordinator: ObservableObject {
                 return
             }
             let strategy = settingsStore.settings.textStrategy
-            enqueueCopyCandidate(generation: generation, strategy: strategy, delay: copyDelay)
+            enqueueCopyCandidate(
+                generation: generation,
+                strategy: strategy,
+                delay: copyCandidateDelay ?? copyDelay,
+                deduplicatePendingMultiClick: copyCandidateDelay != nil
+            )
 
         case .paste:
             // 边界复核：每次生成的粘贴事件前都重新确认资格。

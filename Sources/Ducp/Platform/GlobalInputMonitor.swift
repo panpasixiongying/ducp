@@ -119,13 +119,29 @@ final class CGEventTapInputMonitor: GlobalInputMonitoring {
     static func convert(_ event: CGEvent, type: CGEventType) -> InputEvent? {
         let location = event.location
         let modifiers = InputModifiers(cgEventFlags: event.flags)
+        let clickCount = Int(event.getIntegerValueField(.mouseEventClickState))
         switch type {
         case .leftMouseDown:
-            return .primaryMouseDown(at: Date().timeIntervalSince1970, location: location, modifiers: modifiers)
+            return .primaryMouseDown(
+                at: Date().timeIntervalSince1970,
+                location: location,
+                modifiers: modifiers,
+                clickCount: clickCount
+            )
         case .leftMouseDragged:
-            return .primaryMouseDragged(at: Date().timeIntervalSince1970, location: location, modifiers: modifiers)
+            return .primaryMouseDragged(
+                at: Date().timeIntervalSince1970,
+                location: location,
+                modifiers: modifiers,
+                clickCount: clickCount
+            )
         case .leftMouseUp:
-            return .primaryMouseUp(at: Date().timeIntervalSince1970, location: location, modifiers: modifiers)
+            return .primaryMouseUp(
+                at: Date().timeIntervalSince1970,
+                location: location,
+                modifiers: modifiers,
+                clickCount: clickCount
+            )
         default:
             return nil
         }

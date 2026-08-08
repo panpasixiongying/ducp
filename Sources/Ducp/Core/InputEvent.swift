@@ -20,6 +20,7 @@ struct InputModifiers: OptionSet, Equatable {
 /// `timestamp` 为 `TimeInterval`（epoch 秒），由 `GestureClassifier` 同时用于
 /// 双击间隔判定与交互状态过期判定；事件适配器在转换时注入当前时间。
 /// `location` 是全局屏幕坐标，用于区分普通点击与拖动（复制候选）。
+/// `clickCount` 保留系统判定的连续点击次数，用于识别触控板轻点产生的选词/选段。
 /// `mouseDragged` 让手势判定跟踪拖动过程中指针曾到达的最远距离：即使拖出阈值后
 /// 又回到按下位置附近才抬起，仍按拖动处理。
 struct InputEvent: Equatable {
@@ -33,28 +34,50 @@ struct InputEvent: Equatable {
     let timestamp: TimeInterval
     let location: CGPoint
     let modifiers: InputModifiers
+    let clickCount: Int
 
     static func primaryMouseDown(
         at timestamp: TimeInterval,
         location: CGPoint = .zero,
-        modifiers: InputModifiers = []
+        modifiers: InputModifiers = [],
+        clickCount: Int = 1
     ) -> InputEvent {
-        InputEvent(kind: .mouseDown, timestamp: timestamp, location: location, modifiers: modifiers)
+        InputEvent(
+            kind: .mouseDown,
+            timestamp: timestamp,
+            location: location,
+            modifiers: modifiers,
+            clickCount: clickCount
+        )
     }
 
     static func primaryMouseDragged(
         at timestamp: TimeInterval,
         location: CGPoint,
-        modifiers: InputModifiers = []
+        modifiers: InputModifiers = [],
+        clickCount: Int = 1
     ) -> InputEvent {
-        InputEvent(kind: .mouseDragged, timestamp: timestamp, location: location, modifiers: modifiers)
+        InputEvent(
+            kind: .mouseDragged,
+            timestamp: timestamp,
+            location: location,
+            modifiers: modifiers,
+            clickCount: clickCount
+        )
     }
 
     static func primaryMouseUp(
         at timestamp: TimeInterval,
         location: CGPoint = .zero,
-        modifiers: InputModifiers = []
+        modifiers: InputModifiers = [],
+        clickCount: Int = 1
     ) -> InputEvent {
-        InputEvent(kind: .mouseUp, timestamp: timestamp, location: location, modifiers: modifiers)
+        InputEvent(
+            kind: .mouseUp,
+            timestamp: timestamp,
+            location: location,
+            modifiers: modifiers,
+            clickCount: clickCount
+        )
     }
 }
