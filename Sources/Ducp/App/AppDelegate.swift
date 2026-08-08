@@ -146,13 +146,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onCancel: { [weak self] in self?.coordinator.cancelPendingPaste() }
         )
         panel.contentView = NSHostingView(rootView: content)
-        panel.setFrameOrigin(NSEvent.mouseLocation)
+        let mouseLocation = NSEvent.mouseLocation
+        if let visibleFrame = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(ConfirmationPanelPlacement.origin(
+                requested: mouseLocation,
+                panelSize: panel.frame.size,
+                visibleFrame: visibleFrame
+            ))
+        } else {
+            panel.setFrameOrigin(mouseLocation)
+        }
         panel.orderFrontRegardless()
     }
 
     private func dismissConfirmationPanel() {
         confirmationPanel?.orderOut(nil)
         confirmationPanel = nil
+    }
+}
+
+enum ConfirmationPanelPlacement {
+    static func origin(requested: CGPoint, panelSize: CGSize, visibleFrame: CGRect) -> CGPoint {
+        CGPoint(
+            x: min(max(requested.x, visibleFrame.minX), max(visibleFrame.minX, visibleFrame.maxX - panelSize.width)),
+            y: min(max(requested.y, visibleFrame.minY), max(visibleFrame.minY, visibleFrame.maxY - panelSize.height))
+        )
     }
 }
 
