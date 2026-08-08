@@ -17,6 +17,7 @@ mod win32 {
 
     use super::super::message_window::MessageWindow;
     use super::super::traits::{ClipboardClient, ClipboardListener, PlatformError};
+    use crate::decode_clipboard_utf16;
 
     #[derive(Default)]
     pub struct Win32ClipboardClient {
@@ -58,16 +59,13 @@ mod win32 {
                     }));
                 }
                 let units = unsafe { slice::from_raw_parts(pointer.cast::<u16>(), size / 2) };
-                let length = units
-                    .iter()
-                    .position(|unit| *unit == 0)
-                    .unwrap_or(units.len());
+                // A clipboard handle may be moved after GlobalUnlock. Decode while the memory
+                // is locked so the returned String owns an independent copy before unlocking.
+                let text = decode_clipboard_utf16(units);
                 unsafe {
                     let _ = GlobalUnlock(handle);
                 }
-                String::from_utf16(&units[..length])
-                    .map(Some)
-                    .map_err(|_| PlatformError::InvalidFormat)
+                text.map(Some)
             })();
             unsafe { CloseClipboard().map_err(map_windows_error)? };
             result

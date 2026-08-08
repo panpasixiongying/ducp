@@ -2,6 +2,7 @@
 
 pub mod core {
     pub mod clipboard_history;
+    pub mod clipboard_text;
     pub mod controller;
     pub mod gesture_classifier;
     pub mod key_content_extractor;
@@ -21,6 +22,7 @@ pub use platform::{
 
 pub use app::{ABOUT_COMMAND_ID, EXIT_COMMAND_ID};
 pub use core::clipboard_history::ClipboardHistory;
+pub use core::clipboard_text::decode_clipboard_utf16;
 pub use core::controller::{DoubleClickEvent, DucpController, COPY_WAIT_TIMEOUT};
 pub use core::gesture_classifier::{
     GestureClassifier, GestureOutcome, GestureState, MouseEvent, MouseEventKind,
